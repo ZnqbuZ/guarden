@@ -46,6 +46,7 @@ where
     /// For synchronous guards, this produces a [`BoxSyncGuard`] with a single allocation.
     /// For asynchronous guards, this produces a [`BoxAsyncGuard`] that reuses a single
     /// allocation for both the closure and the resulting future.
+    /// A guard that is already boxed keeps its box.
     ///
     /// The guard may borrow. If it is asynchronous, this is up to its spawner: Tokio needs
     /// futures that own everything, because they can outlive the scope.

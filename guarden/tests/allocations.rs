@@ -45,6 +45,11 @@ fn sync_guards_only_allocate_for_their_box() {
     assert_eq!(allocations(|| guard(1).trigger()), 0);
     assert_eq!(allocations(|| guard(1).boxed().trigger()), 1);
     assert_eq!(allocations(|| guard(1).boxed_local().trigger()), 1);
+
+    // Boxing again keeps the box.
+    assert_eq!(allocations(|| guard(1).boxed().boxed().trigger()), 1);
+    let local = || guard(1).boxed_local().boxed_local();
+    assert_eq!(allocations(|| local().trigger()), 1);
 }
 
 #[test]
@@ -54,4 +59,10 @@ fn async_guards_allocate_once_boxed_or_not() {
     assert_eq!(allocations(|| finish(guard(1).trigger())), 1);
     assert_eq!(allocations(|| finish(guard(1).boxed().trigger())), 1);
     assert_eq!(allocations(|| finish(guard(1).boxed_local().trigger())), 1);
+
+    // Boxing again keeps the box.
+    let boxed = || guard(1).boxed().boxed();
+    assert_eq!(allocations(|| finish(boxed().trigger())), 1);
+    let local = || guard(1).boxed_local().boxed_local();
+    assert_eq!(allocations(|| finish(local().trigger())), 1);
 }
