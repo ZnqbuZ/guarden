@@ -14,4 +14,5 @@ keywords = ["guard", "defer", "scope", "macro", "cleanup"]
 categories = ["development-tools", "rust-patterns"]
 
 [workspace.dependencies]
-guarden-macros = { version = "0.4.5", path = "guarden-macros" }
+# Exact, because the syntax that `guarden` passes to its proc macro is private.
+guarden-macros = { version = "=0.4.5", path = "guarden-macros" }
