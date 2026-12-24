@@ -22,8 +22,7 @@ impl Input {
         let mut_token = mut_token.or_else(|| exports_mut.then(<Token![mut]>::default));
         let guard = quote!(let #mut_token #name = #guard;);
         if matches!(self.export, Export::Wrapped) {
-            let allow = mut_token.is_none().then(|| quote!(#[allow(unused_mut)]));
-            return quote!(#allow #guard);
+            return guard;
         }
 
         let exports = self.captures.iter().map(|capture| {
@@ -64,7 +63,7 @@ impl Input {
             .collect::<Vec<_>>();
         let guard = self.call(
             quote!(__gCtx { #(#fields: #inits),* }),
-            quote!(__gCtx { #(#vars),* }),
+            quote!(#[allow(unused_mut)] __gCtx { #(#vars),* }),
         );
         quote! {
             {

@@ -592,6 +592,18 @@ mod tests {
     }
 
     #[test]
+    #[deny(unused_mut)]
+    fn wrapped_mut_captures_do_not_warn() {
+        // `mut` marks a capture as editable from outside; a body that only reads it is fine.
+        let mut guard = crate::guard!(export(wrapped) => [mut n = 1usize] { assert_eq!(n, 2); });
+        guard.n += 1;
+        guard.trigger();
+
+        crate::guarded!(export(wrapped) mut guard => [mut n = 1usize] { assert_eq!(n, 2); });
+        guard.n += 1;
+    }
+
+    #[test]
     #[deny(unused_braces)]
     fn single_expression_block_does_not_warn() {
         assert_eq!(crate::guard!([n = 1usize] sync { n + 1 }).trigger(), 2);
