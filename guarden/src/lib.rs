@@ -604,6 +604,13 @@ mod tests {
     }
 
     #[test]
+    #[deny(clippy::redundant_field_names)]
+    fn wrapped_shorthand_captures_do_not_warn() {
+        let n = 1usize;
+        crate::guard!(export(wrapped) => [n] { assert_eq!(n, 1); }).trigger();
+    }
+
+    #[test]
     #[deny(unused_braces)]
     fn single_expression_block_does_not_warn() {
         assert_eq!(crate::guard!([n = 1usize] sync { n + 1 }).trigger(), 2);

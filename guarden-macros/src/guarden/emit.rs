@@ -72,6 +72,7 @@ impl Input {
                 struct __gCtx<#(#generics),*> {
                     #(#fields: #generics),*
                 }
+                #[allow(clippy::redundant_field_names)]
                 #guard
             }
         }
