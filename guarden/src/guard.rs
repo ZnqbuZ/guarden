@@ -102,6 +102,27 @@ impl<Context, A: Action<Context>> ContextGuard<Context, A> {
     }
 }
 
+impl<Context, F, Output> ContextGuard<Context, F>
+where
+    F: FnOnce(Context) -> Output,
+{
+    /// Creates a synchronous guard, whatever the closure returns.
+    ///
+    /// Use this instead of [`new`](Self::new) to return a value from
+    /// [`trigger`](Self::trigger), or if the closure always diverges and leaves the kind
+    /// of guard ambiguous. The macros do the same with the `sync` option.
+    ///
+    /// ```rust
+    /// # use guarden::guard::ContextGuard;
+    /// let guard = ContextGuard::sync(vec![1, 2], |items| items.len());
+    /// assert_eq!(guard.trigger(), 2);
+    /// ```
+    #[inline]
+    pub fn sync(context: Context, f: F) -> Self {
+        Self::assemble(context, f)
+    }
+}
+
 impl<Context, Spawner: TaskSpawner<Task>, A, Task> ContextGuard<Context, Spawn<Spawner, A, Task>>
 where
     A: Action<Context, Output = Task>,
@@ -170,16 +191,6 @@ impl<Context, A: Action<Context>> Drop for ContextGuard<Context, A> {
             ptr::read(self).trigger();
         }
     }
-}
-
-/// A helper function for macros to enforce `FnOnce` bounds on closures.
-#[doc(hidden)]
-#[inline(always)]
-pub fn __fn<V, F, R>(value: (V, F)) -> (V, F)
-where
-    F: FnOnce(V) -> R,
-{
-    value
 }
 
 #[cfg(all(test, feature = "tokio"))]

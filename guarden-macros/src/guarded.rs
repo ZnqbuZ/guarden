@@ -202,7 +202,7 @@ pub(crate) fn proc(input: TokenStream) -> Result<TokenStream> {
         let move_token = input.move_token;
         let body = input.body;
         let new = if input.sync_token.is_some() {
-            quote!(#krate::guard::ContextGuard::assemble)
+            quote!(#krate::guard::ContextGuard::sync)
         } else {
             quote!(#krate::guard::ContextGuard::new)
         };
@@ -234,12 +234,10 @@ pub(crate) fn proc(input: TokenStream) -> Result<TokenStream> {
                 // NOTE: When there is exactly 1 capture (e.g., `[mut a]`), `#(#inits),*` expands to `(a)`,
                 // which is NOT a tuple but a parenthesized scalar expression.
                 quote! {
-                    match #krate::guard::__fn((
+                    #new(
                         (#(#inits),*),
                         #move_token |#[allow(unused_parens, unused_mut)] (#(#vars),*)| { #body }
-                    )) {
-                        (context, action) => #new(context, action)
-                    }
+                    )
                 }
             }
         }

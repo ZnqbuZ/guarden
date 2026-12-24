@@ -566,6 +566,27 @@ mod tests {
         assert_eq!(ret, 42);
     }
 
+    #[test]
+    fn explicit_sync_infers_wrapped_capture_types() {
+        let mut guard = crate::guard!(sync export(wrapped) [mut text = String::from("a")] {
+            text.push('c');
+            text
+        });
+
+        guard.text.push('b');
+        assert_eq!(guard.trigger(), "abc");
+    }
+
+    #[test]
+    fn temporaries_in_initializers_outlive_an_immediate_trigger() {
+        let len = crate::guard!(sync [items = &mut vec![1, 2]] {
+            items.push(3);
+            items.len()
+        })
+        .trigger();
+        assert_eq!(len, 3);
+    }
+
     #[tokio::test]
     async fn defuse_async_does_not_execute() {
         let called = Arc::new(AtomicUsize::new(0));
