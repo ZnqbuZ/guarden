@@ -6,17 +6,9 @@ use core::mem::take;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 
+/// Tokens that tell the two ways to infer a guard action apart.
+#[doc(hidden)]
 pub mod mode {
-    mod private {
-        use super::*;
-        pub trait Sealed {}
-        impl Sealed for Sync {}
-        impl Sealed for Async {}
-    }
-    use private::*;
-
-    pub trait Mode: Sealed {}
-
     /// A type-level token indicating synchronous execution mode.
     #[derive(Debug, Default, Clone, Copy)]
     pub struct Sync;
@@ -24,11 +16,7 @@ pub mod mode {
     /// A type-level token indicating asynchronous execution mode.
     #[derive(Debug, Default, Clone, Copy)]
     pub struct Async;
-
-    impl Mode for Sync {}
-    impl Mode for Async {}
 }
-use mode::*;
 
 /// Defines the execution logic for a guard.
 pub trait Action<Context> {
@@ -121,13 +109,13 @@ where
     note = "to discard the value of the body, end it with `;`",
     note = "to return the value from `trigger()`, or if the body never returns, use a `sync` block or `ContextGuard::sync`"
 )]
-pub trait Infer<M: Mode, Context> {
+pub trait Infer<M, Context> {
     type Action: Action<Context>;
     fn infer(self) -> Self::Action;
 }
 
 // Inferred sync: no wrapper, closure returns ()
-impl<Context, F> Infer<Sync, Context> for F
+impl<Context, F> Infer<mode::Sync, Context> for F
 where
     F: FnOnce(Context),
 {
@@ -140,7 +128,7 @@ where
 }
 
 // Inferred async: wraps in Spawn with DefaultSpawner, closure returns Future
-impl<Context, F, Task: Future> Infer<Async, Context> for F
+impl<Context, F, Task: Future> Infer<mode::Async, Context> for F
 where
     F: FnOnce(Context) -> Task,
     DefaultSpawner: TaskSpawner<Task>,

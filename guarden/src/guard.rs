@@ -2,7 +2,6 @@ pub mod action;
 pub mod boxed;
 
 use crate::task::TaskSpawner;
-use action::mode::Mode;
 use action::{Action, Infer, Spawn};
 use core::mem::ManuallyDrop;
 use core::ptr;
@@ -38,7 +37,7 @@ impl<Context, A: Action<Context>> ContextGuard<Context, A> {
     /// `F: FnOnce(Context) -> _Output` trait bound are intentionally included.
     /// They act as a hint to help the compiler infer closure types.
     #[inline]
-    pub fn new<M: Mode, F, _Output>(context: Context, f: F) -> Self
+    pub fn new<M, F, _Output>(context: Context, f: F) -> Self
     where
         F: FnOnce(Context) -> _Output,
         F: Infer<M, Context, Action = A>,
