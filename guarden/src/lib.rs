@@ -25,8 +25,8 @@
 //!
 //! Do not use "naked" diverging expressions—such as `panic!`, `todo!`, or `loop {}`—as
 //! the sole content of a sync guard closure. This prevents the compiler from
-//! distinguishing between synchronous (`ASYNC = false`) and asynchronous
-//! (`ASYNC = true`) implementations, leading to a type inference error (E0277).
+//! distinguishing between synchronous and asynchronous implementations, leading to
+//! a type inference error (E0277).
 //!
 //! ### Technical Context
 //!
@@ -352,7 +352,7 @@ macro_rules! guarded {
 /// assert_eq!(v4, "4.2.135");
 /// ```
 ///
-/// ##### Options
+/// #### Options
 ///
 /// > **Syntax Order:** The macro requires options to appear in the exact order shown below if they are used.
 ///
@@ -389,7 +389,7 @@ macro_rules! guarded {
 /// assert_eq!(sink.load(Ordering::SeqCst), 2);
 /// ```
 ///
-/// #### Explicit sync + no inits form
+/// #### Explicit sync + loop
 /// ```rust
 /// # use guarden::guard;
 /// # use std::sync::atomic::{AtomicUsize, Ordering};

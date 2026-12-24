@@ -57,18 +57,17 @@ Detached work needs a running executor. See the
 
 ## Installation
 
-Requires **Rust 1.95 or newer**. The examples below target the repository's `0.4` API.
+Requires **Rust 1.95 or newer**.
 
-```toml
-[dependencies]
-guarden = "0.4"
+```sh
+cargo add guarden
 ```
 
 Tokio integration is enabled by default. To run the async example below, also add
 Tokio with the runtime, macro, timer, and channel features used in this README:
 
-```toml
-tokio = { version = "1", features = ["rt", "macros", "time", "sync"] }
+```sh
+cargo add tokio --features rt,macros,time,sync
 ```
 
 ## Choose a macro
@@ -206,8 +205,8 @@ detached task.
 
 For the `no_std` + `alloc` core:
 
-```toml
-guarden = { version = "0.3", default-features = false }
+```sh
+cargo add guarden --no-default-features
 ```
 
 Async guards and tasks still execute inline while awaited. Without Tokio, the
@@ -271,8 +270,7 @@ erasure; boxed async guards share one allocation between the action and its futu
 
 Cleanup follows Rust's `Drop` semantics: it runs on normal scope exit, early
 return, and panic **unwinding**. It does not run when destructors are skipped, such
-as with `panic = "abort"` or process exit. This workspace's release profile uses
-`panic = "abort"`; downstream applications choose their own panic strategy.
+as with `panic = "abort"` or process exit.
 
 ## More APIs
 
@@ -295,8 +293,8 @@ reproduction, your Rust version, and the enabled features.
 To run the workspace tests, including documentation examples:
 
 ```sh
-cargo test --workspace --locked
-cargo test -p guarden --no-default-features --locked
+cargo test --workspace
+cargo test -p guarden --no-default-features
 ```
 
 ## License

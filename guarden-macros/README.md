@@ -6,7 +6,7 @@
 
 Procedural macros for the [`guarden`](https://crates.io/crates/guarden) crate.
 
-This crate is an internal implementation helper and not intended to be used directly. Please depend on the main [`guarden`](https://crates.io/crates/guarden) crate instead, which re-exports `guard!`, `guarded!`, and `defer!`.
+This crate is an internal implementation helper and not intended to be used directly. Please depend on the main [`guarden`](https://crates.io/crates/guarden) crate instead, which provides `guard!`, `guarded!`, and `defer!`.
 
 See the [project README](https://github.com/ZnqbuZ/guarden#readme) and [API documentation](https://docs.rs/guarden) for usage and examples.
 
