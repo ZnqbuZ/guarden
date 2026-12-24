@@ -288,6 +288,7 @@ mod tests {
     use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use core::task::{Context, Poll};
     use core::time::Duration;
+    use futures_core::future::FusedFuture;
     use tokio::sync::{mpsc, oneshot};
 
     #[tokio::test]
@@ -332,6 +333,18 @@ mod tests {
         })
         .await
         .expect("task should be spawned on drop from thread without runtime context");
+    }
+
+    #[test]
+    fn tasks_made_outside_of_a_runtime_detach_into_the_current_one() {
+        let (value_tx, value_rx) = oneshot::channel();
+        let task = DetachableTask::from(async move { value_tx.send(42) });
+
+        let value = tokio_test::block_on(async {
+            task.detach();
+            value_rx.await
+        });
+        assert_eq!(value, Ok(42));
     }
 
     #[tokio::test]
@@ -487,6 +500,14 @@ mod tests {
         let mut task = DetachableTask::from(async { 7 });
         assert_eq!((&mut task).await, 7);
         assert!(task.reclaim().is_none());
+    }
+
+    #[tokio::test]
+    async fn tasks_are_terminated_once_they_are_finished() {
+        let mut task = DetachableTask::from(async { 7 });
+        assert!(!task.is_terminated());
+        assert_eq!((&mut task).await, 7);
+        assert!(task.is_terminated());
     }
 
     #[tokio::test]
