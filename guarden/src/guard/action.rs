@@ -115,6 +115,12 @@ where
 
 /// Helper trait to infer the correct guard wrapper based on closure return type.
 #[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "cannot infer whether this guard is sync or async",
+    label = "the body must evaluate to `()` or to a `Future`",
+    note = "to discard the value of the body, end it with `;`",
+    note = "to return the value from `trigger()`, or if the body never returns, use a `sync` block or `ContextGuard::sync`"
+)]
 pub trait Infer<M: Mode, Context> {
     type Action: Action<Context>;
     fn infer(self) -> Self::Action;
