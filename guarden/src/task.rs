@@ -2,7 +2,6 @@ use crate::guard::ContextGuard;
 use crate::guard::action::Action;
 use alloc::boxed::Box;
 use core::fmt::{self, Debug};
-use core::ops::DerefMut;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 use futures_core::future::FusedFuture;
@@ -18,6 +17,7 @@ pub type BoxTask<Task> = Pin<Box<Task>>;
 
 struct DetachableTaskContext<Spawner, Task: ?Sized> {
     spawner: Spawner,
+    /// `None` once the task has completed or panicked.
     task: Option<BoxTask<Task>>,
 }
 
@@ -36,9 +36,6 @@ impl<Spawner: TaskSpawner<Task>, Task: ?Sized> Action<DetachableTaskContext<Spaw
     }
 }
 
-type DetachableTaskContextGuard<Spawner, Task> =
-    ContextGuard<DetachableTaskContext<Spawner, Task>, DetachableTaskGuard>;
-
 /// A task wrapper that polls inline and hands unfinished work to its configured
 /// spawner when dropped.
 ///
@@ -50,6 +47,9 @@ type DetachableTaskContextGuard<Spawner, Task> =
 /// identity spawner without it. Detachment ignores the identity spawner's return
 /// value, dropping the unfinished task; awaiting still polls inline. Use [`new`](Self::new) or
 /// [`from_boxed`](Self::from_boxed) to choose a spawner explicitly.
+///
+/// The task can also be polled by reference, for example as `&mut task` in `select!`,
+/// and be awaited, [detached](Self::detach), or [reclaimed](Self::reclaim) afterwards.
 ///
 /// # Advantages over `tokio::spawn` + `.await JoinHandle`
 ///
@@ -69,8 +69,12 @@ type DetachableTaskContextGuard<Spawner, Task> =
 ///    > the guarded future.
 #[must_use = "tasks do nothing unless awaited or polled; dropping this task invokes its configured spawner"]
 pub struct DetachableTask<Spawner: TaskSpawner<Task>, Task: ?Sized> {
-    guard: DetachableTaskContextGuard<Spawner, Task>,
+    guard: ContextGuard<DetachableTaskContext<Spawner, Task>, DetachableTaskGuard>,
 }
+
+// The task is pinned inside its own box, and the spawner is only ever moved out by value.
+// Neither depends on this struct staying in place.
+impl<Spawner: TaskSpawner<Task>, Task: ?Sized> Unpin for DetachableTask<Spawner, Task> {}
 
 impl<Spawner: TaskSpawner<Task>, Task: ?Sized> Debug for DetachableTask<Spawner, Task> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -122,10 +126,10 @@ impl<Spawner: TaskSpawner<Task>, Task: ?Sized> DetachableTask<Spawner, Task> {
     /// Cancels detachment and returns the pinned task back to the caller.
     ///
     /// This is useful when you need to move execution ownership elsewhere
-    /// manually.
+    /// manually. Returns `None` if the task has already completed.
     #[inline]
-    pub fn reclaim(self) -> BoxTask<Task> {
-        self.guard.defuse().task.unwrap()
+    pub fn reclaim(self) -> Option<BoxTask<Task>> {
+        self.guard.defuse().task
     }
 }
 
@@ -232,47 +236,11 @@ where
     }
 }
 
-impl<Spawner: TaskSpawner<Task>, Task: ?Sized + Future> IntoFuture
-    for DetachableTask<Spawner, Task>
-{
-    type Output = Task::Output;
-    type IntoFuture = DetachableTaskFuture<Spawner, Task>;
-
-    #[inline]
-    fn into_future(self) -> Self::IntoFuture {
-        DetachableTaskFuture { guard: self.guard }
-    }
-}
-
-/// Future returned by [`DetachableTask::into_future`].
-///
-/// It polls the underlying task inline; if dropped while pending, drop logic on
-/// the inner guard detaches the remainder to the configured spawner.
-pub struct DetachableTaskFuture<Spawner: TaskSpawner<Task>, Task: ?Sized> {
-    guard: DetachableTaskContextGuard<Spawner, Task>,
-}
-
-impl<Spawner: TaskSpawner<Task>, Task: ?Sized> Debug for DetachableTaskFuture<Spawner, Task> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("DetachableTaskFuture")
-            .finish_non_exhaustive()
-    }
-}
-
-impl<Spawner: TaskSpawner<Task>, Task: ?Sized + Future> Future
-    for DetachableTaskFuture<Spawner, Task>
-{
+impl<Spawner: TaskSpawner<Task>, Task: ?Sized + Future> Future for DetachableTask<Spawner, Task> {
     type Output = Task::Output;
 
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        // SAFETY:
-        // 1. We explicitly do not project the Pin to the `guard` field (structural unpinning).
-        //    This is sound because the inner `Spawner` is eventually consumed by value
-        //    and thus cannot rely on being pinned in memory.
-        // 2. The inner task remains securely pinned on the heap via `BoxTask<Task>`.
-        // 3. We never expose a mutable, unpinned reference to the underlying task.
-        let this = unsafe { self.get_unchecked_mut() };
-        let context = this.guard.deref_mut();
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let context = &mut *self.guard;
         // `take()` instead of `as_mut()` for panic safety: a panicking `poll()`
         // must not leave a potentially inconsistent future behind.
         let mut task = context.task.take().expect("task polled after completion");
@@ -285,7 +253,7 @@ impl<Spawner: TaskSpawner<Task>, Task: ?Sized + Future> Future
 }
 
 impl<Spawner: TaskSpawner<Task>, Task: ?Sized + Future> FusedFuture
-    for DetachableTaskFuture<Spawner, Task>
+    for DetachableTask<Spawner, Task>
 {
     #[inline]
     fn is_terminated(&self) -> bool {
@@ -420,7 +388,7 @@ mod tests {
                 future,
             );
 
-            tokio::spawn(task.into_future())
+            tokio::spawn(task)
         };
 
         value_tx
@@ -441,6 +409,26 @@ mod tests {
 
         assert_eq!(detached_result, 21);
         assert_eq!(spawn_count.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn poll_by_reference_then_reclaim() {
+        let (value_tx, value_rx) = oneshot::channel();
+        let mut task = DetachableTask::from(async move { value_rx.await.unwrap() });
+
+        tokio::select! {
+            biased;
+            _ = &mut task => unreachable!("no value was sent yet"),
+            _ = async {} => {}
+        }
+
+        let task = task.reclaim().expect("task is still pending");
+        value_tx.send(7).expect("task still owns the receiver");
+        assert_eq!(task.await, 7);
+
+        let mut task = DetachableTask::from(async { 7 });
+        assert_eq!((&mut task).await, 7);
+        assert!(task.reclaim().is_none());
     }
 
     #[tokio::test]
@@ -473,7 +461,7 @@ mod tests {
             )
         };
 
-        let err = tokio::spawn(task.into_future())
+        let err = tokio::spawn(task)
             .await
             .expect_err("inline poll panic should propagate");
 
@@ -482,31 +470,13 @@ mod tests {
         assert_eq!(detach_count.load(Ordering::SeqCst), 0);
     }
 
-    #[tokio::test]
-    async fn double_poll_panics() {
-        use std::pin::Pin;
-        use std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
-
-        let mut task = crate::guard!([val = 1] async move { val })
-            .trigger()
-            .into_future();
-
-        const VTABLE: RawWakerVTable =
-            RawWakerVTable::new(|x| RawWaker::new(x, &VTABLE), |_| {}, |_| {}, |_| {});
-        let waker = unsafe { Waker::from_raw(RawWaker::new(std::ptr::null(), &VTABLE)) };
-        let mut cx = Context::from_waker(&waker);
-
-        // First poll completes it
-        let mut task_pin = unsafe { Pin::new_unchecked(&mut task) };
-        assert!(matches!(task_pin.as_mut().poll(&mut cx), Poll::Ready(1)));
-
-        // Second poll should panic
-        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let mut task_pin = unsafe { Pin::new_unchecked(&mut task) };
-            let _ = task_pin.as_mut().poll(&mut cx);
-        }));
-
-        assert!(res.is_err());
+    #[test]
+    #[should_panic(expected = "task polled after completion")]
+    fn double_poll_panics() {
+        let task = crate::guard!([val = 1] async move { val }).trigger();
+        let mut task = tokio_test::task::spawn(task);
+        assert_eq!(task.poll(), Poll::Ready(1));
+        let _ = task.poll();
     }
 
     #[test]

@@ -182,6 +182,7 @@ completion after runtime shutdown, process exit, or a panic in the operation.
 | Create an async guard | Store its context and action; no task is spawned |
 | Call `.trigger()` | Create a `DetachableTask`; no task is spawned yet |
 | Await that task | Poll the future inline and return its output |
+| Poll `&mut task`, e.g. in `select!` | Poll the future inline and keep the task, to await, detach, or reclaim it later |
 | Drop an untriggered guard | Create the future and hand it to the spawner |
 | Drop a triggered task, or its pending wait | Hand the unfinished future to the spawner |
 | Call `.defuse()` on the guard | Recover the context without creating the future |
