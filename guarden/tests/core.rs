@@ -1,6 +1,8 @@
-use guarden::task::DetachableTask;
+use guarden::guard::ContextGuard;
+use guarden::guard::action::{Action, Spawn};
+use guarden::task::{BoxTask, DetachableTask};
 use std::cell::Cell;
-use std::future::poll_fn;
+use std::future::{Ready, poll_fn, ready};
 use std::pin::Pin;
 use std::task::{Context, Poll, Waker};
 
@@ -32,6 +34,40 @@ fn custom_spawner_resumes_pending_work_without_a_runtime() {
 
     let mut task = queued.expect("spawner must retain the unfinished future");
     assert_eq!(poll_once(task.as_mut()), Poll::Ready(42));
+}
+
+#[test]
+fn custom_actions_work_with_a_custom_spawner() {
+    struct Measure;
+
+    impl Action<String> for Measure {
+        type Output = Ready<usize>;
+
+        fn fire(self, text: String) -> Self::Output {
+            ready(text.len())
+        }
+    }
+
+    let mut queued = None;
+    let spawner = |task: BoxTask<Ready<usize>>| queued = Some(task);
+    drop(ContextGuard::assemble(
+        String::from("ab"),
+        Spawn::new(spawner, Measure),
+    ));
+
+    let mut task = queued.expect("spawner must receive the future on drop");
+    assert_eq!(poll_once(task.as_mut()), Poll::Ready(2));
+}
+
+#[test]
+fn spawners_can_take_tasks_that_are_not_futures() {
+    struct Job(u32);
+
+    let mut queue = Vec::new();
+    let spawner = |job: BoxTask<Job>| queue.push(job.0);
+    drop(ContextGuard::assemble(7, Spawn::new(spawner, Job)));
+
+    assert_eq!(queue, [7]);
 }
 
 #[cfg(not(feature = "tokio"))]

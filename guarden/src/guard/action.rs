@@ -44,8 +44,41 @@ pub struct Spawn<Spawner, A> {
 }
 
 impl<Spawner, A> Spawn<Spawner, A> {
+    /// Wraps `action`, whose unfinished task goes to `spawner` when it is detached.
+    ///
+    /// Together with [`ContextGuard::assemble`](crate::guard::ContextGuard::assemble), this
+    /// creates async guards from your own [`Action`] types. For a closure,
+    /// [`ContextGuard::with_spawner`](crate::guard::ContextGuard::with_spawner) does both.
+    ///
+    /// ```rust
+    /// use guarden::guard::ContextGuard;
+    /// use guarden::guard::action::{Action, Spawn};
+    /// use std::future::{Ready, ready};
+    ///
+    /// struct Close;
+    ///
+    /// impl Action<&'static str> for Close {
+    ///     type Output = Ready<String>;
+    ///
+    ///     fn fire(self, name: &'static str) -> Self::Output {
+    ///         ready(format!("closed {name}"))
+    ///     }
+    /// }
+    ///
+    /// // `Close` has a name, unlike a closure, so the guard can be a field without boxing it.
+    /// struct Connection {
+    ///     cleanup: ContextGuard<&'static str, Spawn<(), Close>>,
+    /// }
+    ///
+    /// let connection = Connection {
+    ///     cleanup: ContextGuard::assemble("db", Spawn::new((), Close)),
+    /// };
+    /// # tokio_test::block_on(async {
+    /// assert_eq!(connection.cleanup.trigger().await, "closed db");
+    /// # });
+    /// ```
     #[inline]
-    pub(crate) fn new(spawner: Spawner, action: A) -> Self {
+    pub fn new(spawner: Spawner, action: A) -> Self {
         Self { spawner, action }
     }
 }

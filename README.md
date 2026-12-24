@@ -325,6 +325,8 @@ as with `panic = "abort"` or process exit.
 - [ContextGuard](https://docs.rs/guarden/latest/guarden/guard/struct.ContextGuard.html):
   construct guards directly, recover their parts, or provide a custom spawner with
   `ContextGuard::with_spawner`.
+- [Action](https://docs.rs/guarden/latest/guarden/guard/action/trait.Action.html):
+  write a guard's action as your own type, for example to name it in a struct field.
 - [DetachableTask](https://docs.rs/guarden/latest/guarden/task/struct.DetachableTask.html):
   wrap an existing future, detach it explicitly, or reclaim the pinned future.
 - [Boxed guards](https://docs.rs/guarden/latest/guarden/guard/boxed/index.html):

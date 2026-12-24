@@ -47,18 +47,19 @@ impl<Context, A: Action<Context>> ContextGuard<Context, A> {
         Self::assemble(context, f.infer())
     }
 
-    /// Creates a guard from an already constructed guard action.
+    /// Creates a guard from a context and any [`Action`].
     ///
-    /// This is the most direct constructor and is mainly used by macro internals
-    /// and advanced integrations.
+    /// This is the most direct constructor, which the other ones build on. Use it for your
+    /// own [`Action`] types, with [`Spawn::new`] if they are async, or to put the parts from
+    /// [`disassemble`](Self::disassemble) back together.
     #[inline]
-    #[doc(hidden)]
     pub fn assemble(context: Context, action: A) -> Self {
         Self {
             context: ManuallyDrop::new(context),
             action: ManuallyDrop::new(action),
         }
     }
+
     /// Disarms the guard and returns both the context and the guard action.
     ///
     /// Unlike [`defuse`](Self::defuse), which drops the guard action, this
