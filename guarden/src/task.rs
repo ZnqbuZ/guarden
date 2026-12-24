@@ -165,50 +165,51 @@ impl<Task: ?Sized> TaskSpawner<Task> for () {
     }
 }
 
-cfg_select! {
-    feature = "tokio" => {
-        use tokio::runtime::Handle;
+/// Hands detached tasks to [Tokio](https://tokio.rs).
+#[cfg(feature = "tokio")]
+pub mod tokio {
+    use super::{BoxTask, TaskSpawner};
+    use tokio::runtime::Handle;
 
-        /// Tokio-backed spawner that spawns detached tasks onto a Tokio runtime.
-        ///
-        /// If a handle was captured when the spawner was constructed, that handle is used.
-        /// Otherwise, it falls back to resolving [`Handle::current`] at detachment time.
-        /// Calling detach/spawn outside a Tokio runtime will panic only if no handle
-        /// was captured and the current thread has no active Tokio runtime.
-        #[derive(Debug, Clone)]
-        pub struct TokioHandle {
-            handle: Option<Handle>,
-        }
-
-        impl Default for TokioHandle {
-            #[inline]
-            fn default() -> Self {
-                Self {
-                    handle: Handle::try_current().ok(),
-                }
-            }
-        }
-
-        impl<Task> TaskSpawner<Task> for TokioHandle
-        where
-            Task: ?Sized + Future + Send + 'static,
-            <Task as Future>::Output: Send + 'static,
-        {
-            #[inline]
-            fn spawn(self, task: BoxTask<Task>) {
-                self.handle.unwrap_or_else(|| Handle::current()).spawn(task);
-            }
-        }
-
-        /// Default policy with Tokio: spawn detached tasks on the current runtime.
-        pub type DefaultSpawner = TokioHandle;
+    /// Tokio-backed spawner that spawns detached tasks onto a Tokio runtime.
+    ///
+    /// If a handle was captured when the spawner was constructed, that handle is used.
+    /// Otherwise, it falls back to resolving [`Handle::current`] at detachment time.
+    /// Calling detach/spawn outside a Tokio runtime will panic only if no handle
+    /// was captured and the current thread has no active Tokio runtime.
+    #[derive(Debug, Clone)]
+    pub struct TokioHandle {
+        handle: Option<Handle>,
     }
 
-    _ => {
-        /// Default policy without Tokio: drop detached tasks without scheduling them.
-        pub type DefaultSpawner = ();
+    impl Default for TokioHandle {
+        #[inline]
+        fn default() -> Self {
+            Self {
+                handle: Handle::try_current().ok(),
+            }
+        }
+    }
+
+    impl<Task> TaskSpawner<Task> for TokioHandle
+    where
+        Task: ?Sized + Future + Send + 'static,
+        <Task as Future>::Output: Send + 'static,
+    {
+        #[inline]
+        fn spawn(self, task: BoxTask<Task>) {
+            self.handle.unwrap_or_else(|| Handle::current()).spawn(task);
+        }
     }
 }
+
+/// Default policy with Tokio: spawn detached tasks on the current runtime.
+#[cfg(feature = "tokio")]
+pub type DefaultSpawner = tokio::TokioHandle;
+
+/// Default policy without Tokio: drop detached tasks without scheduling them.
+#[cfg(not(feature = "tokio"))]
+pub type DefaultSpawner = ();
 
 /// Creates a task with [`DefaultSpawner`]: Tokio when enabled, otherwise
 /// the `()` spawner. Awaiting polls inline in either configuration.
@@ -253,9 +254,11 @@ impl<Spawner: TaskSpawner<Task>, Task: ?Sized + Future> FusedFuture
 
 #[cfg(all(test, feature = "tokio"))]
 mod tests {
-    use super::*;
+    use super::DetachableTask;
     use alloc::sync::Arc;
+    use core::pin::Pin;
     use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use core::task::{Context, Poll};
     use core::time::Duration;
     use tokio::sync::{mpsc, oneshot};
 
