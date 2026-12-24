@@ -621,3 +621,8 @@ mod tests {
         assert_sync::<BoxAsyncGuard<alloc::string::String, ()>>();
     }
 }
+
+// The examples run on Tokio.
+#[cfg(all(doctest, feature = "tokio"))]
+#[doc = include_str!("../../README.md")]
+struct ReadmeExamples;

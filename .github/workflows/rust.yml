@@ -28,6 +28,6 @@ jobs:
     - name: Lint
       run: cargo hack clippy --workspace --feature-powerset --all-targets -- -D warnings
     - name: Check all feature combinations
-      run: cargo hack check -p guarden --feature-powerset
+      run: cargo hack check --workspace --feature-powerset
     - name: Test all feature combinations
-      run: cargo hack test -p guarden --feature-powerset
+      run: cargo hack test --workspace --feature-powerset
