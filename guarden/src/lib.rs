@@ -58,9 +58,6 @@ extern crate alloc;
 pub mod guard;
 pub mod task;
 
-#[doc(hidden)]
-pub use guarden_macros::__guarded;
-
 /// Creates a [`ContextGuard`](guard::ContextGuard) object, binding it to a variable within the local scope.
 ///
 /// ### Examples
@@ -297,7 +294,7 @@ pub use guarden_macros::__guarded;
 #[macro_export]
 macro_rules! guarded {
     ($($tt:tt)*) => {
-        $crate::__guarded!(
+        $crate::__private::guarded!(
             @$crate stmt;
             $($tt)*
         )
@@ -491,7 +488,7 @@ macro_rules! guarded {
 #[macro_export]
 macro_rules! guard {
     ($($tt:tt)*) => {
-        $crate::__guarded!(
+        $crate::__private::guarded!(
             @$crate expr;
             $($tt)*
         )
@@ -507,6 +504,11 @@ macro_rules! defer {
     ( $($tt:tt)* ) => {
         $crate::guarded! { $($tt)* }
     };
+}
+
+#[doc(hidden)]
+pub mod __private {
+    pub use guarden_macros::guarded;
 }
 
 #[cfg(all(test, feature = "tokio"))]
