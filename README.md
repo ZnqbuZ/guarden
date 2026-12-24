@@ -57,7 +57,7 @@ Detached work needs a running executor. See the
 
 ## Installation
 
-Requires **Rust 1.95 or newer**.
+Requires **Rust 1.88 or newer**.
 
 ```sh
 cargo add guarden
