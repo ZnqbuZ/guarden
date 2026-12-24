@@ -93,12 +93,13 @@ use guarden::defer;
 
 let mut events = Vec::new();
 {
-    defer!([events = &mut events] {
+    defer!([&mut events] {
         events.push("scope exited");
     });
-    // Work here. Cleanup also runs on early return or a `?` error.
+    events.push("working"); // The guard only borrows `events`, and you can still use it.
+    // Cleanup also runs on early return or a `?` error.
 }
-assert_eq!(events, ["scope exited"]);
+assert_eq!(events, ["working", "scope exited"]);
 ```
 
 ## Control cleanup and captured values
@@ -229,20 +230,22 @@ its return value. To take a future back without invoking the spawner, call
 
 ## Capture syntax
 
-Captures support `[value, mut state, alias = expression, mut buffer = expression]`.
+Captures support
+`[value, mut state, &config, &mut log, alias = expression, mut buffer = expression]`.
 Initializers run when the guard is created; the body runs when it is triggered or dropped.
 
 For `guarded!` and `defer!`, export modes control access from the surrounding scope:
 
 | Mode | Access after the macro |
 | --- | --- |
-| Default | Shorthand captures such as `[value, mut state]` shadow the original names with `&T` or `&mut T`; initialized captures stay private |
+| Default | Shorthand captures such as `[value, mut state, &config, &mut log]` shadow the original names with `&T` or `&mut T`; initialized captures stay private |
 | `export(all)` | All captures, including initialized ones, are exposed as references under their capture names |
 | `export(wrapped)` | Access captures as fields on a named guard; no local names are exported |
 
-Captures are moved into the guard. To borrow an existing value, use an explicit
-reference such as `[state = &mut state]`. `export(wrapped)` changes how you access
-the context; it still transfers ownership of captures into the guard.
+Captures are moved into the guard, except for `&value` and `&mut value`, which borrow:
+you own the value again once the guard is gone. Write `[state = &mut state]` to borrow
+without shadowing the name. `export(wrapped)` changes how you access the context; it
+still transfers ownership of captures into the guard.
 
 Options go to the left of `=>`, followed by the name of the guard:
 

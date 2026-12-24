@@ -102,13 +102,15 @@ pub mod task;
 /// * `export(all)` | `export(wrapped)` (**Optional**): Controls which captured variables are re-exported (made accessible) to the surrounding scope after the macro invocation.
 ///   * `export(all)`: Re-exports all captured variables, including explicitly initialized ones (e.g., `a = a.clone()`). **Note: This may shadow existing local variables in the outer scope.**
 ///   * `export(wrapped)`: Wraps all captured variables in a local struct, which can be accessed via `Deref`/`DerefMut` of the guard. No bindings are exported to the outer scope.
-///   * **Default** (when omitted): Only shorthand captures (`mut arg` or `arg`) are re-exported.
+///   * **Default** (when omitted): Only shorthand captures (those without `= expr`) are re-exported.
 ///
 ///   > **⚠️ WARNING on Implicit Export Shadowing:**
 ///   > By default, or when using `export(all)`, captured variables are physically *moved* into the guard
 ///   > and then re-exported back to the outer scope as **references** (e.g., `&mut T` or `&T`) that shadow
 ///   > the original bindings. This alters their type and ownership semantics. If you need to preserve
-///   > original ownership, either capture them explicitly as references (`a = &mut a`), or use `export(wrapped)`.
+///   > original ownership, capture by reference (`&a` or `&mut a`): the name is shadowed in the same way, but
+///   > the value itself is only borrowed. To avoid the shadowing, initialize the capture explicitly
+///   > (`a = &mut a`) or use `export(wrapped)`.
 ///
 /// * `[mut] guard` (**Optional**): The name of the variable to which the guard will be bound. Can be prefixed with `mut` to allow mutable access to the guard. If omitted, a default hidden variable is used, and the guard will be automatically triggered at the end of the current scope.
 /// * `move` (**Optional**): Forces the underlying closure to take ownership of the captured variables.
@@ -117,6 +119,7 @@ pub mod task;
 ///   * `arg = expr` (Immutable initialization)
 ///   * `mut arg` (Mutable shorthand capture)
 ///   * `arg` (Immutable shorthand capture)
+///   * `&mut arg` or `&arg` (Shorthand capture by reference)
 /// * `{ ... }` or `expr` (**Required**): The body of the guard to be executed when triggered. The guard is async if the body evaluates to a `Future`, like an `async` block does.
 ///   * `sync { ... }` or `sync move { ... }`: Forces the guard to be evaluated synchronously, whatever the block evaluates to. Essential for avoiding type inference deadlocks when using diverging expressions (like `panic!`) as the sole content of the closure.
 ///
@@ -167,6 +170,19 @@ pub mod task;
 ///     }
 /// });
 /// assert!(dropped.is_err());
+/// ```
+///
+/// #### Capture by reference + continued use outside
+/// ```rust
+/// # use guarden::guarded;
+/// let mut log = vec!["start"];
+/// {
+///     guarded!([&mut log] {
+///         log.push("cleanup");
+///     });
+///     log.push("work"); // Goes through the borrow held by the guard.
+/// }
+/// assert_eq!(log, ["start", "work", "cleanup"]);
 /// ```
 ///
 /// #### Async inference + detaches and executes on drop
@@ -364,6 +380,7 @@ macro_rules! guarded {
 ///   * `arg = expr` (Immutable initialization)
 ///   * `mut arg` (Mutable shorthand capture)
 ///   * `arg` (Immutable shorthand capture)
+///   * `&mut arg` or `&arg` (Shorthand capture by reference)
 /// * `{ ... }` or `expr` (**Required**): The body of the guard to be executed when triggered. The guard is async if the body evaluates to a `Future`, like an `async` block does.
 ///   * `sync { ... }` or `sync move { ... }`: Forces the guard to be evaluated synchronously, whatever the block evaluates to. Essential for avoiding type inference deadlocks when using diverging expressions (like `panic!`) as the sole content of the closure.
 ///
@@ -579,6 +596,54 @@ mod tests {
 
         guard.text.push('b');
         assert_eq!(guard.trigger(), "abc");
+    }
+
+    #[test]
+    fn captures_by_reference_are_exported_as_plain_references() {
+        let prefix = String::from("a");
+        let mut log = Vec::new();
+        {
+            crate::guarded!([&prefix, &mut log, suffix = 'z'] {
+                log.push(format!("{prefix}{suffix}"));
+            });
+
+            let _: &String = prefix;
+            let log: &mut Vec<String> = log;
+            log.push(format!("{prefix}b"));
+        }
+        // Both were only borrowed, so they are still owned here.
+        assert_eq!(log, ["ab", "az"]);
+        drop((prefix, log));
+    }
+
+    #[test]
+    fn captures_by_reference_work_with_every_export_mode() {
+        let step = 10;
+        let mut total = 0;
+        {
+            crate::guarded!(export(all) => [&step, &mut total, mut extra = 0] {
+                *total += step + extra;
+            });
+            *total += 1;
+            *extra += 100;
+        }
+        assert_eq!(total, 111);
+        {
+            crate::guarded!(export(wrapped) mut guard => [&step, &mut total] { *total += *step; });
+            *guard.total = *guard.step;
+        }
+        assert_eq!(total, 20);
+        crate::guard!([&step, &mut total] { *total -= step; }).trigger();
+        assert_eq!(total, 10);
+        {
+            crate::guarded!([&mut total] { *total += 1; });
+            *total += 1;
+        }
+        assert_eq!(total, 12);
+        {
+            crate::guarded!([&total] { assert_eq!(*total, 12); });
+            assert_eq!(*total, 12);
+        }
     }
 
     #[test]

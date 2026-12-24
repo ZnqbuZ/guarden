@@ -69,52 +69,75 @@ impl Export {
         match self {
             Self::All => true,
             Self::Wrapped => false,
-            Self::Default => capture.init.is_none(),
+            Self::Default => !matches!(capture.source, Source::Init(_)),
         }
     }
 }
 
+/// Where the captured value comes from.
+pub(super) enum Source {
+    /// `x` or `mut x`
+    Move,
+    /// `&x` or `&mut x`
+    Borrow(Token![&]),
+    /// `x = expr` or `mut x = expr`
+    Init(Expr),
+}
+
 pub(super) struct Capture {
+    source: Source,
     pub(super) mut_token: Option<Token![mut]>,
     pub(super) ident: Ident,
-    init: Option<Expr>,
 }
 
 impl Capture {
     /// The value that is moved into the guard.
     pub(super) fn init(&self) -> TokenStream {
-        let ident = &self.ident;
-        match &self.init {
-            Some(expr) => quote!(#expr),
-            None => quote!(#ident),
+        let (mut_token, ident) = (&self.mut_token, &self.ident);
+        match &self.source {
+            Source::Move => quote!(#ident),
+            Source::Borrow(and) => quote!(#and #mut_token #ident),
+            Source::Init(expr) => quote!(#expr),
         }
     }
 
     /// The binding for the value inside the body.
     pub(super) fn var(&self) -> TokenStream {
         let (mut_token, ident) = (&self.mut_token, &self.ident);
-        quote!(#mut_token #ident)
+        match self.source {
+            Source::Borrow(_) => quote!(#ident),
+            _ => quote!(#mut_token #ident),
+        }
     }
 
     /// The pattern that exports the value as `&T` or `&mut T`.
     pub(super) fn export(&self) -> TokenStream {
         let (mut_token, ident) = (&self.mut_token, &self.ident);
-        quote!(ref #mut_token #ident)
+        match (&self.source, mut_token) {
+            // Reborrow what the reference points to, instead of adding another reference.
+            (Source::Borrow(_), Some(_)) => quote!(&mut ref mut #ident),
+            (Source::Borrow(_), None) => quote!(#ident),
+            _ => quote!(ref #mut_token #ident),
+        }
     }
 }
 
 impl Parse for Capture {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
+        let and: Option<Token![&]> = input.parse()?;
         let mut_token = input.parse()?;
         let ident = input.parse()?;
-        let init = input
-            .parse::<Option<Token![=]>>()?
-            .map(|_| input.parse())
-            .transpose()?;
+        let source = if let Some(and) = and {
+            Source::Borrow(and)
+        } else if input.parse::<Option<Token![=]>>()?.is_some() {
+            Source::Init(input.parse()?)
+        } else {
+            Source::Move
+        };
         Ok(Self {
+            source,
             mut_token,
             ident,
-            init,
         })
     }
 }
