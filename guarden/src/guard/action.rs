@@ -48,7 +48,8 @@ impl<Spawner, A> Spawn<Spawner, A> {
     ///
     /// Together with [`ContextGuard::assemble`](crate::guard::ContextGuard::assemble), this
     /// creates async guards from your own [`Action`] types. For a closure,
-    /// [`ContextGuard::with_spawner`](crate::guard::ContextGuard::with_spawner) does both.
+    /// [`ContextGuard::with_spawner`](crate::guard::ContextGuard::with_spawner) does both and
+    /// infers the type of its parameter.
     ///
     /// ```rust
     /// use guarden::guard::ContextGuard;

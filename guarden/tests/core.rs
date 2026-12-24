@@ -37,6 +37,20 @@ fn custom_spawner_resumes_pending_work_without_a_runtime() {
 }
 
 #[test]
+fn with_spawner_infers_the_closure_parameter() {
+    let mut queued = None;
+    let guard = ContextGuard::with_spawner(
+        String::from("ab"),
+        |task| queued = Some(task),
+        |text| async move { text.len() },
+    );
+    drop(guard);
+
+    let mut task = queued.expect("spawner must receive the future on drop");
+    assert_eq!(poll_once(task.as_mut()), Poll::Ready(2));
+}
+
+#[test]
 fn custom_actions_work_with_a_custom_spawner() {
     struct Measure;
 

@@ -125,18 +125,23 @@ where
     }
 }
 
-impl<Context, Spawner: TaskSpawner<Task>, A, Task> ContextGuard<Context, Spawn<Spawner, A>>
+impl<Context, Spawner, F, Task> ContextGuard<Context, Spawn<Spawner, F>>
 where
-    A: Action<Context, Output = Task>,
+    F: FnOnce(Context) -> Task,
+    Task: Future,
+    Spawner: TaskSpawner<Task>,
 {
     /// Creates an async guard with a custom task spawner.
     ///
     /// Works with or without the `tokio` feature. Awaiting the task returned by
     /// [`trigger`](Self::trigger) polls it inline; dropping the guard or its
     /// unfinished task hands the future to `spawner`.
+    ///
+    /// The action has to be a closure that returns a future. [`Spawn::new`] accepts any
+    /// [`Action`].
     #[inline]
-    pub fn with_spawner(context: Context, spawner: Spawner, action: A) -> Self {
-        Self::assemble(context, Spawn::new(spawner, action))
+    pub fn with_spawner(context: Context, spawner: Spawner, f: F) -> Self {
+        Self::assemble(context, Spawn::new(spawner, f))
     }
 }
 
