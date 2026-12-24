@@ -89,9 +89,15 @@ impl Input {
         } else if let Some(spawner) = &self.spawner {
             // Evaluate both in the order in which they are written. Inside the arm, their
             // temporaries would not live until the guard can be triggered.
+            //
+            // Do not take the pair apart in the pattern: rustc would keep it until the end of
+            // the statement, and a future that awaits the guard there might not be `Send`.
             quote! {
                 match (#spawner, #context) {
-                    (__spawner, __context) => #guard::with_spawner(__context, __spawner, #closure)
+                    __values => {
+                        let (__spawner, __context) = __values;
+                        #guard::with_spawner(__context, __spawner, #closure)
+                    }
                 }
             }
         } else {

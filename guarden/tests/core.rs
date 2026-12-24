@@ -3,7 +3,7 @@ use guarden::guard::action::{Action, Spawn};
 use guarden::task::{BoxTask, DetachableTask};
 use std::cell::Cell;
 use std::future::{Ready, poll_fn, ready};
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
@@ -139,6 +139,33 @@ fn macro_spawner_lets_temporaries_outlive_an_immediate_trigger() {
             .trigger(),
     ));
     assert_eq!(len, Poll::Ready(2));
+}
+
+#[test]
+fn macros_keep_the_surrounding_future_send() {
+    fn send<T: Send>(value: T) -> T {
+        value
+    }
+
+    macro_rules! future {
+        ($($options:tt)*) => {
+            // `Rc` is not `Send`, but it is gone before there is anything to wait for.
+            pin!(send(async {
+                guarden::guard!($($options)* [n = Rc::new(41)] {
+                    let n = *n;
+                    async move { n + 1 }
+                })
+                .trigger()
+                .await
+            }))
+        };
+    }
+
+    let done = Poll::Ready(42);
+    assert_eq!(poll_once(future!()), done);
+    assert_eq!(poll_once(future!(spawner(()) =>)), done);
+    assert_eq!(poll_once(future!(export(wrapped) =>)), done);
+    assert_eq!(poll_once(future!(export(wrapped) spawner(()) =>)), done);
 }
 
 #[cfg(not(feature = "tokio"))]
