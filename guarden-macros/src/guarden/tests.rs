@@ -33,10 +33,12 @@ fn the_keywords_of_a_block_apply_to_the_guard() {
 
 #[test]
 fn options_can_only_be_set_once() {
-    assert_eq!(
-        error(quote!(export(wrapped) export(wrapped) => [n] { n; })),
-        "this option is already set"
-    );
+    for input in [
+        quote!(export(wrapped) export(wrapped) => [n] { n; }),
+        quote!(spawner(drop) export(wrapped) spawner(drop) => [n] async move { n }),
+    ] {
+        assert_eq!(error(input), "this option is already set");
+    }
 }
 
 #[test]
@@ -47,6 +49,14 @@ fn expressions_only_take_options_that_make_sense() {
     );
     assert_eq!(
         error(quote!(export(wrapped) name => [n] { n; })),
-        "expected `export(wrapped)`: guards have no name in expression mode"
+        "expected `export(wrapped)` or `spawner(...)`: guards have no name in expression mode"
+    );
+}
+
+#[test]
+fn sync_blocks_reject_a_spawner() {
+    assert_eq!(
+        error(quote!(spawner(drop) => [n] sync { n + 1 })),
+        "`sync` cannot be combined with `spawner(...)`: sync guards never spawn"
     );
 }

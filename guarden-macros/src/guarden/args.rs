@@ -13,6 +13,8 @@ pub(super) mod kw {
     custom_keyword!(all);
     custom_keyword!(wrapped);
 
+    custom_keyword!(spawner);
+
     custom_keyword!(sync);
 
     macro_rules! parse {

@@ -244,6 +244,7 @@ detached task.
 | Synchronous guards and macros | Available | Available |
 | `DetachableTask::new(spawner, future)` / `assemble(spawner, boxed_future)` | Explicit spawner | Explicit spawner |
 | `ContextGuard::with_spawner(context, spawner, closure)` | Explicit spawner | Explicit spawner |
+| Async macro bodies with `spawner(expr)` | Explicit spawner | Explicit spawner |
 | Inferred async macro bodies / `DetachableTask::from(future)` | Await inline; discard unfinished work on detachment | Await inline; spawn unfinished work on detachment |
 | `DefaultSpawner` | Use `()` (drop detached work) | Use `TokioHandle` |
 | Explicit `()` spawner | Available | Available |
@@ -261,9 +262,33 @@ its unfinished work is cancelled. No fallback-specific warning is emitted.
 To continue detached work on another executor, implement
 [`TaskSpawner`](https://docs.rs/guarden/latest/guarden/task/trait.TaskSpawner.html)
 or pass a closure that transfers the pinned future to your executor or task queue.
-The explicit-spawner constructors do not impose Tokio's `Send + 'static` bounds;
-your spawner determines those requirements. The `From` convenience implementation
-retains its `Send + 'static` bounds in both configurations.
+The macros take a spawner with `spawner(...)`. Here a `LocalSet` finishes a future
+that is not `Send`, which the default spawner would not accept:
+
+```rust
+use guarden::defer;
+use std::{cell::Cell, rc::Rc};
+use tokio::task::{LocalSet, spawn_local, yield_now};
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() {
+    let session = async {
+        let closed = Rc::new(Cell::new(false));
+        {
+            defer!(spawner(spawn_local) => [closed = closed.clone()] async move {
+                closed.set(true);
+            });
+        } // The guard is dropped here and hands its future to `spawn_local`.
+        yield_now().await;
+        assert!(closed.get());
+    };
+    LocalSet::new().run_until(session).await;
+}
+```
+
+Explicit spawners do not impose Tokio's `Send + 'static` bounds; your spawner
+determines those requirements. The `From` convenience implementation retains its
+`Send + 'static` bounds in both configurations.
 
 The `()` spawner is available in both configurations. A spawner that continues
 execution after guard detachment must hand the task to something that retains it;
@@ -289,11 +314,11 @@ you own the value again once the guard is gone. Write `[state = &mut state]` to 
 without shadowing the name. `export(wrapped)` changes how you access the context; it
 still transfers ownership of captures into the guard.
 
-Options go to the left of `=>`, followed by the name of the guard:
+Options go to the left of `=>`, in any order, followed by the name of the guard:
 
 ```text
-guarded!(export(...) [mut] name => move [captures] body);
-guard!(export(wrapped) => move [captures] body)
+guarded!(export(...) spawner(...) [mut] name => move [captures] body);
+guard!(export(wrapped) spawner(...) => move [captures] body)
 ```
 
 Everything before `body` is optional. Without options and name, leave out the `=>` as

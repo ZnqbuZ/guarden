@@ -86,6 +86,14 @@ impl Input {
         let closure = quote!(#move_token |#pattern| #body);
         if self.sync_token.is_some() {
             quote!(#guard::sync(#context, #closure))
+        } else if let Some(spawner) = &self.spawner {
+            // Evaluate both in the order in which they are written. Inside the arm, their
+            // temporaries would not live until the guard can be triggered.
+            quote! {
+                match (#spawner, #context) {
+                    (__spawner, __context) => #guard::with_spawner(__context, __spawner, #closure)
+                }
+            }
         } else {
             quote!(#guard::new(#context, #closure))
         }

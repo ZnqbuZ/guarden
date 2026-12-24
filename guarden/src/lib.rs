@@ -16,9 +16,9 @@
 //! Without it, the library uses `no_std` + `alloc` and defaults to the `()`
 //! spawner, which drops detached tasks. Async tasks still execute inline while
 //! awaited. The `()` spawner is available in both configurations.
-//! Choose a custom [`task::TaskSpawner`] through
-//! [`task::DetachableTask::new`] or [`guard::ContextGuard::with_spawner`] to use
-//! another executor.
+//! Choose a custom [`task::TaskSpawner`] through the option `spawner(...)` of the
+//! macros, [`task::DetachableTask::new`], or [`guard::ContextGuard::with_spawner`]
+//! to use another executor.
 //!
 //! ### ⚠️ Critical Usage Note: Diverging Expressions
 //!
@@ -94,8 +94,8 @@ pub mod task;
 ///
 /// #### Options
 ///
-/// > **Syntax Order:** `export(...) mut guard => move [ ... captures ... ] body`.
-/// > Options go to the left of `=>`, followed by the name of the guard. Without options and
+/// > **Syntax Order:** `export(...) spawner(...) mut guard => move [ ... captures ... ] body`.
+/// > Options go to the left of `=>`, in any order, followed by the name of the guard. Without options and
 /// > name, leave out the `=>` as well.
 ///
 /// * `export(all)` | `export(wrapped)` (**Optional**): Controls which captured variables are re-exported (made accessible) to the surrounding scope after the macro invocation.
@@ -111,6 +111,7 @@ pub mod task;
 ///   > the value itself is only borrowed. To avoid the shadowing, initialize the capture explicitly
 ///   > (`a = &mut a`) or use `export(wrapped)`.
 ///
+/// * `spawner(expr)` (**Optional**): Detaches an async guard to this [`TaskSpawner`](task::TaskSpawner) instead of the default one. It can be a closure that takes the pinned future. The future only has to meet the bounds of the given spawner: with `tokio::task::spawn_local`, for example, it does not have to be `Send`. Cannot be combined with a `sync` block.
 /// * `[mut] guard` (**Optional**): The name of the variable to which the guard will be bound. Can be prefixed with `mut` to allow mutable access to the guard. If omitted, a default hidden variable is used, and the guard will be automatically triggered at the end of the current scope.
 /// * `move` (**Optional**): Forces the underlying closure to take ownership of the captured variables. Implied by a body that is an `async move` or `sync move` block.
 /// * `[ ... captures ... ]` (**Optional**): A comma-separated list of context variables to capture and make available within the guard. Supports:
@@ -259,6 +260,26 @@ pub mod task;
 /// # }
 /// ```
 ///
+/// #### Custom spawner + captures that are not `Send`
+/// ```rust
+/// # #[cfg(feature = "tokio")]
+/// # {
+/// # use guarden::guarded;
+/// # use std::{cell::Cell, rc::Rc};
+/// # use tokio::task::{LocalSet, spawn_local, yield_now};
+/// # tokio_test::block_on(LocalSet::new().run_until(async {
+/// let closed = Rc::new(Cell::new(false));
+/// {
+///     guarded!(spawner(spawn_local) => [closed = closed.clone()] async move {
+///         closed.set(true);
+///     });
+/// }
+/// yield_now().await;
+/// assert!(closed.get());
+/// # }))
+/// # }
+/// ```
+///
 /// #### Export all captured variables
 /// ```rust
 /// # use guarden::guarded;
@@ -372,10 +393,11 @@ macro_rules! guarded {
 ///
 /// #### Options
 ///
-/// > **Syntax Order:** `export(wrapped) => move [ ... captures ... ] body`.
-/// > Options go to the left of `=>`. Without options, leave out the `=>` as well.
+/// > **Syntax Order:** `export(wrapped) spawner(...) => move [ ... captures ... ] body`.
+/// > Options go to the left of `=>`, in any order. Without options, leave out the `=>` as well.
 ///
 /// * `export(wrapped)` (**Optional**): Wraps all captured variables in a local struct, which can be accessed via `Deref`/`DerefMut` of the guard.
+/// * `spawner(expr)` (**Optional**): Detaches an async guard to this [`TaskSpawner`](task::TaskSpawner) instead of the default one. It can be a closure that takes the pinned future. The future only has to meet the bounds of the given spawner: with `tokio::task::spawn_local`, for example, it does not have to be `Send`. Cannot be combined with a `sync` block.
 /// * `move` (**Optional**): Forces the underlying closure to take ownership of the captured variables. Implied by a body that is an `async move` or `sync move` block.
 /// * `[ ... captures ... ]` (**Optional**): A comma-separated list of context variables to capture and make available within the guard. Supports:
 ///   * `mut arg = expr` (Mutable initialization)
@@ -786,7 +808,7 @@ mod tests {
         let count = |n: usize| {
             calls.fetch_add(n, Ordering::SeqCst);
         };
-        let (sync, export) = (count, count);
+        let (sync, export, spawner) = (count, count, count);
         macro_rules! sync {
             ($n:expr) => {
                 sync($n)
@@ -797,14 +819,15 @@ mod tests {
         crate::guard!(sync!(10)).trigger();
         let all = 100;
         crate::guard!(export(all)).trigger();
-        assert_eq!(calls.load(Ordering::SeqCst), 111);
+        crate::guard!([n = 1000] spawner(n)).trigger();
+        assert_eq!(calls.load(Ordering::SeqCst), 1111);
 
         {
             crate::guarded!(export(all) export => [mut n = 0] count(n));
             *n += 10_000;
             export.trigger();
         }
-        assert_eq!(calls.load(Ordering::SeqCst), 10_111);
+        assert_eq!(calls.load(Ordering::SeqCst), 11_111);
     }
 
     #[tokio::test]

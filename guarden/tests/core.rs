@@ -4,6 +4,7 @@ use guarden::task::{BoxTask, DetachableTask};
 use std::cell::Cell;
 use std::future::{Ready, poll_fn, ready};
 use std::pin::Pin;
+use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
 fn poll_once<F: Future + ?Sized>(future: Pin<&mut F>) -> Poll<F::Output> {
@@ -84,11 +85,66 @@ fn spawners_can_take_tasks_that_are_not_futures() {
     assert_eq!(queue, [7]);
 }
 
+#[test]
+fn macro_spawner_replaces_the_default_spawner() {
+    let mut queued = None;
+    {
+        // `Rc` makes the future `!Send`, which Tokio's spawner would not accept.
+        let text = Rc::new("ab");
+        guarden::defer!(spawner(|task| queued = Some(task)) => [text] async move { text.len() });
+        assert_eq!(**text, "ab");
+    }
+
+    let mut task = queued.expect("spawner must receive the future on drop");
+    assert_eq!(poll_once(task.as_mut()), Poll::Ready(2));
+}
+
+#[test]
+fn macro_spawner_works_with_the_other_options() {
+    let suffix = Rc::new(1usize);
+    let mut guard = guarden::guard!(
+        export(wrapped) spawner(drop) => move [mut n = 1usize] async move { n + *suffix }
+    );
+    guard.n += 40;
+
+    let mut task = guard.trigger();
+    assert_eq!(poll_once(Pin::new(&mut task)), Poll::Ready(42));
+
+    // Options can be in any order.
+    let suffix = Rc::new(2usize);
+    guarden::guarded!(
+        spawner(drop) export(all) mut guard => move [mut n = 1usize] async move { n + *suffix }
+    );
+    *n += 39;
+
+    let mut task = guard.trigger();
+    assert_eq!(poll_once(Pin::new(&mut task)), Poll::Ready(42));
+}
+
+#[test]
+fn macro_spawner_is_evaluated_before_captures_move() {
+    let text = String::from("ab");
+    let guard = guarden::guard!(
+        spawner({ assert_eq!(text, "ab"); drop }) => [text] async move { text.len() }
+    );
+
+    let mut task = guard.trigger();
+    assert_eq!(poll_once(Pin::new(&mut task)), Poll::Ready(2));
+}
+
+#[test]
+fn macro_spawner_lets_temporaries_outlive_an_immediate_trigger() {
+    let len = poll_once(Pin::new(
+        &mut guarden::guard!(spawner(()) => [items = &mut vec![1, 2]] async move { items.len() })
+            .trigger(),
+    ));
+    assert_eq!(len, Poll::Ready(2));
+}
+
 #[cfg(not(feature = "tokio"))]
 #[test]
 fn default_async_apis_work_without_tokio() {
     use guarden::task::DefaultSpawner;
-    use std::rc::Rc;
 
     let _: () = DefaultSpawner::default();
 

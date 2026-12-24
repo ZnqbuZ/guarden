@@ -4,7 +4,7 @@ use proc_macro2::{TokenStream, TokenTree};
 use quote::quote;
 use syn::parse::{Parse, ParseStream};
 use syn::token::{Brace, Bracket, Paren};
-use syn::{Error, Ident, Result, Token, braced, bracketed, parenthesized};
+use syn::{Error, Expr, Ident, Result, Token, braced, bracketed, parenthesized};
 
 use super::args::{Capture, Export, Mode, kw};
 
@@ -14,6 +14,7 @@ pub(super) struct Input {
     pub(super) krate: Ident,
     pub(super) mode: Mode,
     pub(super) export: Export,
+    pub(super) spawner: Option<Expr>,
     pub(super) move_token: Option<Token![move]>,
     pub(super) captures: Vec<Capture>,
     /// The body is a `sync` block.
@@ -29,7 +30,7 @@ impl Parse for Input {
         let mut mode = input.parse()?;
         input.parse::<Token![;]>()?;
 
-        let mut export = None;
+        let (mut export, mut spawner) = (None, None);
         if arrow(input)? {
             while !input.peek(Token![=>]) {
                 if input.peek(kw::export) && input.peek2(Paren) {
@@ -40,13 +41,15 @@ impl Parse for Input {
                             "only `export(wrapped)` is allowed in expression mode",
                         ));
                     }
+                } else if input.peek(kw::spawner) && input.peek2(Paren) {
+                    set(input, &mut spawner)?;
                 } else if let Mode::Stmt(mut_token, guard) = &mut mode {
                     *mut_token = input.parse()?;
                     *guard = input.parse()?;
                     break;
                 } else {
                     return Err(input.error(
-                        "expected `export(wrapped)`: guards have no name in expression mode",
+                        "expected `export(wrapped)` or `spawner(...)`: guards have no name in expression mode",
                     ));
                 }
             }
@@ -68,7 +71,13 @@ impl Parse for Input {
 
         let (sync_token, block_move) = keywords(input).unwrap_or_default();
         let move_token = move_token.or(block_move);
-        if sync_token.is_some() {
+        if let Some(sync_token) = sync_token {
+            if spawner.is_some() {
+                return Err(Error::new_spanned(
+                    sync_token,
+                    "`sync` cannot be combined with `spawner(...)`: sync guards never spawn",
+                ));
+            }
             // Unlike `async`, rustc does not know this keyword, so leave only the block.
             input.parse::<kw::sync>()?;
             input.parse::<Option<Token![move]>>()?;
@@ -80,6 +89,7 @@ impl Parse for Input {
             krate,
             mode,
             export: export.unwrap_or(Export::Default),
+            spawner,
             move_token,
             captures,
             sync_token,
