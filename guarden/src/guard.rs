@@ -1,3 +1,5 @@
+//! Guards, which own a context and execute an action on it when they are dropped.
+
 pub mod action;
 pub mod boxed;
 
@@ -13,6 +15,9 @@ use derive_more::{Debug, Deref, DerefMut};
 /// - let `Drop` trigger the guard body automatically,
 /// - call [`trigger`](Self::trigger) for eager execution, or
 /// - call [`defuse`](Self::defuse) to recover the context without execution.
+///
+/// Its type contains the closure, so you cannot write it in a struct field or as a return
+/// type. The module [`boxed`] shows how to do that.
 #[must_use = "if you don't bind a guard to a variable, its action executes immediately (e.g., `let _g = guard!(...);`)"]
 #[derive(Debug, Deref, DerefMut)]
 pub struct ContextGuard<Context, A: Action<Context>> {

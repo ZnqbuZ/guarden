@@ -136,6 +136,49 @@ let buffer = cleanup.defuse(); // The action above does not run.
 assert_eq!(buffer, "ready to keep");
 ```
 
+### Store a guard in a struct
+
+The type of a guard contains a closure, so you cannot write it in a struct field or as a
+return type. After `.boxed()` you can:
+
+```rust
+use guarden::guard;
+use guarden::guard::boxed::BoxSyncGuard;
+use std::path::{Path, PathBuf};
+use std::{fs, io};
+
+struct TempFile {
+    path: BoxSyncGuard<'static, PathBuf>,
+}
+
+impl TempFile {
+    fn create(path: PathBuf) -> io::Result<Self> {
+        fs::File::create(&path)?;
+        let path = guard!([path] {
+            fs::remove_file(path).ok();
+        });
+        Ok(Self { path: path.boxed() })
+    }
+
+    fn path(&self) -> &Path {
+        &self.path // The guard gives access to its capture.
+    }
+
+    fn keep(self) -> PathBuf {
+        self.path.defuse()
+    }
+}
+```
+
+`'static` says that the guard does not borrow anything, and `PathBuf` is the type of its
+capture. A guard without captures in brackets is just a `BoxSyncGuard<'static>`.
+
+Async guards become a `BoxAsyncGuard`, which takes the same parameters. Boxing does not
+change what a guard does: `.trigger()` still returns the result of a sync body, and a task
+for an async one. The
+[`boxed` module](https://docs.rs/guarden/latest/guarden/guard/boxed/index.html) lists what
+to write for which guard.
+
 ## Continue async work after a timeout
 
 An ordinary future is cancelled when it is dropped. With `guarden`,

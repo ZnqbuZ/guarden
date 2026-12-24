@@ -321,6 +321,9 @@ macro_rules! guarded {
 /// Creates a [`ContextGuard`](guard::ContextGuard) object, without binding it to a variable.
 /// The macro evaluates to an expression returning the guard.
 ///
+/// To store the guard in a struct or to return it from a function, call `.boxed()` on it. The
+/// module [`guard::boxed`] lists the types that you can write then.
+///
 /// **Note:** For usage with `panic!` or `loop`, see the [module-level documentation](self)
 /// regarding type inference deadlocks.
 ///

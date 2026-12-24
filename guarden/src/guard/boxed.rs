@@ -1,3 +1,30 @@
+//! Guards with a type that you can write down, as needed in struct fields and return types.
+//!
+//! The type of a guard contains the closure with its body, and closures have no name. After
+//! [`.boxed()`](ContextGuard::boxed) the guard has one of these types:
+//!
+//! | Guard | Type |
+//! | --- | --- |
+//! | `guard!(move { ... })` | `BoxSyncGuard<'static>` |
+//! | `guard!(async move { ... })` | `BoxAsyncGuard<'static>` |
+//! | `guard!({ ... })`, if the body borrows variables | `BoxSyncGuard<'a>` |
+//! | `guard!([a] { ... })` | `BoxSyncGuard<'static, A>` |
+//! | `guard!([a, b] { ... })` | `BoxSyncGuard<'static, (A, B)>` |
+//! | `guard!([a, b] sync { ... })`, if the body returns an `R` | `BoxSyncGuard<'static, (A, B), R>` |
+//! | `guard!([a, b] async move { ... })`, if the body returns an `R` | `BoxAsyncGuard<'static, (A, B), R>` |
+//!
+//! Boxing does not change what the guard does: [`trigger`](ContextGuard::trigger) still
+//! returns the result of a sync body, and a task for an async one. Code that takes either
+//! kind can use [`BoxGuard`], whose last parameter is what `trigger` returns.
+//!
+//! The captures in brackets are part of the type because the guard gives access to them. If
+//! you do not need that, leave out the brackets and let the body take its variables with
+//! `move`: this results in the shortest types.
+//!
+//! With `export(wrapped)`, the captures have a type without a name as well. Capture a struct
+//! of your own instead: `guard!([state = State { a, b }] { ... })` is a
+//! `BoxSyncGuard<'static, State>`, and you can access its fields as `guard.a` in the same way.
+
 use crate::guard::ContextGuard;
 use crate::guard::action::{Action, ActionState, Spawn};
 use crate::task::{BoxTask, DetachableTask, TaskSpawner};
@@ -39,6 +66,7 @@ where
 ///
 /// `fire` receives the box, so a type of your own can use it again in the same way.
 pub trait BoxedAction<Context, Output> {
+    /// Executes the action using the provided context, like [`Action::fire`].
     fn fire(self: Box<Self>, context: Context) -> Output;
 }
 
@@ -144,6 +172,7 @@ pub type BoxSyncGuard<'a, Context = (), Output = ()> = BoxGuard<'a, Context, Out
 
 /// An object-safe interface for a type-erased pinned task that can be spawned.
 pub trait BoxedTask: Future {
+    /// Hands the task to the spawner that it contains.
     fn spawn(self: BoxTask<Self>);
 }
 

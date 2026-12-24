@@ -1,3 +1,5 @@
+//! Actions, which define what a guard does when it is triggered or dropped.
+
 use crate::guard;
 
 use crate::task::{DefaultSpawner, DetachableTask, TaskSpawner};

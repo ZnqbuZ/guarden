@@ -1,3 +1,5 @@
+//! Tasks, which are polled inline and go to a spawner if they are dropped before they finish.
+
 use crate::guard::ContextGuard;
 use crate::guard::action::Action;
 use alloc::boxed::Box;
