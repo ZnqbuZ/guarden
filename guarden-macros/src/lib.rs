@@ -5,12 +5,12 @@
 
 use proc_macro::TokenStream;
 
-mod guarded;
+mod guarden;
 
 #[doc(hidden)]
 #[proc_macro]
 pub fn guarded(input: TokenStream) -> TokenStream {
-    guarded::proc(input.into())
+    guarden::proc(input.into())
         .unwrap_or_else(|error| error.to_compile_error())
         .into()
 }
