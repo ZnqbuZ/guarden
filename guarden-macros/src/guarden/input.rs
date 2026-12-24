@@ -66,8 +66,8 @@ impl Parse for Input {
             Vec::new()
         };
 
-        let (sync_token, block_move) = keywords(input).unzip();
-        let move_token = move_token.or(block_move.flatten());
+        let (sync_token, block_move) = keywords(input).unwrap_or_default();
+        let move_token = move_token.or(block_move);
         if sync_token.is_some() {
             // Unlike `async`, rustc does not know this keyword, so leave only the block.
             input.parse::<kw::sync>()?;
@@ -110,17 +110,24 @@ fn set<T: Parse>(input: ParseStream<'_>, option: &mut Option<T>) -> Result<Ident
     Ok(name)
 }
 
-/// The keywords of a body that is a `sync` block, such as `sync move { ... }`.
+/// The keywords of a body that is a `sync` or an `async` block, such as `async move { ... }`.
 ///
 /// Like `async`, `sync` only means something in front of a block. Anywhere else, it is a name
 /// that belongs to the user.
 ///
+/// A `move` block takes its variables from the closure around it, so the closure has to own them
+/// as well. If there is more to the body than the block, the rest may want to borrow.
+///
 /// What is in the block is up to rustc, which may know syntax that syn does not.
-fn keywords(input: ParseStream<'_>) -> Option<(kw::sync, Option<Token![move]>)> {
+fn keywords(input: ParseStream<'_>) -> Option<(Option<kw::sync>, Option<Token![move]>)> {
     let body = input.fork();
-    let keywords = (body.parse().ok()?, body.parse().ok()?);
+    let sync_token: Option<kw::sync> = body.parse().ok()?;
+    if sync_token.is_none() {
+        body.parse::<Token![async]>().ok()?;
+    }
+    let move_token = body.parse().ok()?;
     let is_block = body.peek(Brace) && body.parse::<TokenTree>().is_ok() && body.is_empty();
-    is_block.then_some(keywords)
+    is_block.then_some((sync_token, move_token))
 }
 
 /// The rest of `input` as the block of a closure.

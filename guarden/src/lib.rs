@@ -112,7 +112,7 @@ pub mod task;
 ///   > (`a = &mut a`) or use `export(wrapped)`.
 ///
 /// * `[mut] guard` (**Optional**): The name of the variable to which the guard will be bound. Can be prefixed with `mut` to allow mutable access to the guard. If omitted, a default hidden variable is used, and the guard will be automatically triggered at the end of the current scope.
-/// * `move` (**Optional**): Forces the underlying closure to take ownership of the captured variables.
+/// * `move` (**Optional**): Forces the underlying closure to take ownership of the captured variables. Implied by a body that is an `async move` or `sync move` block.
 /// * `[ ... captures ... ]` (**Optional**): A comma-separated list of context variables to capture and make available within the guard. Supports:
 ///   * `mut arg = expr` (Mutable initialization)
 ///   * `arg = expr` (Immutable initialization)
@@ -373,7 +373,7 @@ macro_rules! guarded {
 /// > Options go to the left of `=>`. Without options, leave out the `=>` as well.
 ///
 /// * `export(wrapped)` (**Optional**): Wraps all captured variables in a local struct, which can be accessed via `Deref`/`DerefMut` of the guard.
-/// * `move` (**Optional**): Forces the underlying closure to take ownership of the captured variables.
+/// * `move` (**Optional**): Forces the underlying closure to take ownership of the captured variables. Implied by a body that is an `async move` or `sync move` block.
 /// * `[ ... captures ... ]` (**Optional**): A comma-separated list of context variables to capture and make available within the guard. Supports:
 ///   * `mut arg = expr` (Mutable initialization)
 ///   * `arg = expr` (Immutable initialization)
@@ -535,6 +535,7 @@ pub mod __private {
 mod tests {
 
     use alloc::sync::Arc;
+    use core::cell::Cell;
     use core::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
@@ -737,6 +738,43 @@ mod tests {
         };
         assert_eq!(block.trigger(), 2);
         assert_eq!(closure.trigger(), 3);
+    }
+
+    #[tokio::test]
+    async fn async_move_blocks_own_their_variables() {
+        macro_rules! expr {
+            ($body:expr) => {
+                crate::guard!($body)
+            };
+        }
+
+        // The guards outlive `n`, so they must not borrow it, even though it is `Copy`.
+        let (guard, forwarded) = {
+            let n = 1usize;
+            (
+                crate::guard!(async move { n + 1 }),
+                expr!(async move { n + 2 }),
+            )
+        };
+        assert_eq!(guard.trigger().await, 2);
+        assert_eq!(forwarded.trigger().await, 3);
+    }
+
+    #[tokio::test]
+    async fn bodies_that_only_start_with_async_move_may_borrow() {
+        trait Tap: Sized {
+            fn tap(self, tap: impl FnOnce()) -> Self {
+                tap();
+                self
+            }
+        }
+        impl<T> Tap for T {}
+
+        let taps = Cell::new(0);
+        crate::guard!(async move {}.tap(|| taps.set(taps.get() + 1)))
+            .trigger()
+            .await;
+        assert_eq!(taps.get(), 1);
     }
 
     #[test]

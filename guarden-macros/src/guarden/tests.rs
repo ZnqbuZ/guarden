@@ -19,12 +19,16 @@ fn error(input: TokenStream) -> String {
 fn the_keywords_of_a_block_apply_to_the_guard() {
     assert_eq!(parse(quote!(sync { n })), (true, false));
     assert_eq!(parse(quote!(sync move { n })), (true, true));
+    assert_eq!(parse(quote!(async { n })), (false, false));
+    assert_eq!(parse(quote!(async move { n })), (false, true));
 
     // Whatever is in the block: rustc may know syntax that syn does not.
     assert_eq!(parse(quote!(sync move { ? })), (true, true));
+    assert_eq!(parse(quote!(async move { ? })), (false, true));
 
     // But only if the block is the whole body.
     assert_eq!(parse(quote!(sync move { n }.f())), (false, false));
+    assert_eq!(parse(quote!(async move { n }.f())), (false, false));
 }
 
 #[test]
