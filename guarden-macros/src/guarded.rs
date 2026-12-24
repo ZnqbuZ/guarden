@@ -1,9 +1,8 @@
-use proc_macro_crate::{FoundCrate, crate_name};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::parse::{Parse, ParseStream};
 use syn::token::Bracket;
-use syn::{Error, Path, Result, bracketed, parenthesized, parse_quote, parse2};
+use syn::{Error, Result, bracketed, parenthesized, parse2};
 use syn::{Expr, Ident, Token};
 
 mod kw {
@@ -110,6 +109,8 @@ impl Parse for Arg {
 }
 
 struct MacroInput {
+    /// `$crate`, passed in by the `macro_rules!` wrappers.
+    krate: Ident,
     action: Action,
     sync_token: Option<kw::sync>,
     move_token: Option<Token![move]>,
@@ -121,6 +122,7 @@ struct MacroInput {
 impl Parse for MacroInput {
     fn parse(input: ParseStream) -> Result<Self> {
         input.parse::<Token![@]>()?;
+        let krate = input.parse()?;
         let action = input.parse()?;
 
         let sync_token = input.parse()?;
@@ -156,6 +158,7 @@ impl Parse for MacroInput {
         let body = input.parse()?;
 
         Ok(MacroInput {
+            krate,
             action,
             sync_token,
             move_token,
@@ -167,15 +170,8 @@ impl Parse for MacroInput {
 }
 
 pub(crate) fn proc(input: TokenStream) -> Result<TokenStream> {
-    let krate: Path = match crate_name("guarden") {
-        Ok(FoundCrate::Name(name)) => {
-            let ident = format_ident!("{}", name);
-            parse_quote! { ::#ident }
-        }
-        _ => parse_quote! { ::guarden },
-    };
-
     let input = parse2::<MacroInput>(input)?;
+    let krate = input.krate;
 
     let mut inits = Vec::new();
     let mut vars = Vec::new();

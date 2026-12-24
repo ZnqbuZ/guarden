@@ -54,7 +54,6 @@
 #![cfg_attr(not(feature = "tokio"), allow(clippy::unit_arg))]
 
 extern crate alloc;
-extern crate self as guarden;
 
 pub mod guard;
 pub mod task;
@@ -299,7 +298,7 @@ pub use guarden_macros::__guarded;
 macro_rules! guarded {
     ($($tt:tt)*) => {
         $crate::__guarded!(
-            @stmt;
+            @$crate stmt;
             $($tt)*
         )
     };
@@ -493,7 +492,7 @@ macro_rules! guarded {
 macro_rules! guard {
     ($($tt:tt)*) => {
         $crate::__guarded!(
-            @expr;
+            @$crate expr;
             $($tt)*
         )
     };
