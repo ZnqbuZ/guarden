@@ -45,24 +45,28 @@ pub trait BoxedAction<Context> {
 // Blanket Boxing for any type that implements BoxAction
 impl<Context, A> ActionBoxExt<Context> for A
 where
-    A: BoxedAction<Context> + Send + Sync + 'static,
+    A: BoxedAction<Context> + Send + 'static,
 {
     type Boxed = BoxAction<Context, A::Output>;
 
     #[inline]
     fn boxed(self) -> Self::Boxed {
-        Box::new(self)
+        BoxAction(Box::new(self))
     }
 }
 
 /// A boxed, type-erased action.
-type BoxAction<Context, Output> = Box<dyn BoxedAction<Context, Output = Output> + Send + Sync>;
+pub struct BoxAction<Context, Output>(Box<dyn BoxedAction<Context, Output = Output> + Send>);
+
+// SAFETY: `&BoxAction` gives no access to the action, which is only reached by value, so
+// sharing a `BoxAction` between threads never shares its contents.
+unsafe impl<Context, Output> Sync for BoxAction<Context, Output> {}
 
 impl<Context, Output> Action<Context> for BoxAction<Context, Output> {
     type Output = Output;
     #[inline]
     fn fire(self, context: Context) -> Self::Output {
-        self.fire(context)
+        self.0.fire(context)
     }
 }
 
@@ -171,8 +175,10 @@ pub type BoxAsyncGuard<Context, Output = ()> =
 
 #[cfg(all(test, feature = "tokio"))]
 mod tests {
+    use super::*;
     use crate::guard;
     use alloc::sync::Arc;
+    use core::cell::Cell;
     use core::sync::atomic::{AtomicUsize, Ordering};
     use core::time::Duration;
 
@@ -230,6 +236,20 @@ mod tests {
         boxed.trigger(); // Consumes and asserts internally
     }
 
+    #[test]
+    fn sync_boxed_accepts_non_sync_closure() {
+        let fired = Arc::new(AtomicUsize::new(0));
+        let value = Cell::new(1);
+        // `move` puts `value` into the closure instead of the context.
+        let boxed = guard!(move [f = fired.clone()] {
+            f.store(value.replace(0), Ordering::SeqCst);
+        })
+        .boxed();
+
+        boxed.trigger();
+        assert_eq!(fired.load(Ordering::SeqCst), 1);
+    }
+
     #[tokio::test]
     async fn async_boxed_drop() {
         let fired = Arc::new(AtomicUsize::new(0));
@@ -266,6 +286,24 @@ mod tests {
         // `tokio::spawn` only accepts this if the triggered task is `Send`.
         let result = tokio::spawn(async move { boxed.trigger().await }).await;
         assert_eq!(result.unwrap(), 42);
+    }
+
+    #[tokio::test]
+    async fn async_boxed_accepts_non_sync_future() {
+        // `Send` but not `Sync`, like the futures behind `BoxFuture` or `#[async_trait]`.
+        let inner: BoxTask<dyn Future<Output = usize> + Send> = Box::pin(async { 41 });
+        let boxed = guard!([inner] async move { inner.await + 1 }).boxed();
+
+        assert_eq!(boxed.trigger().await, 42);
+    }
+
+    #[tokio::test]
+    async fn async_boxed_accepts_non_sync_closure() {
+        let inner: BoxTask<dyn Future<Output = usize> + Send> = Box::pin(async { 41 });
+        // Without brackets, `inner` belongs to the closure instead of the context.
+        let boxed = guard!(async move { inner.await + 1 }).boxed();
+
+        assert_eq!(boxed.trigger().await, 42);
     }
 
     #[tokio::test]
