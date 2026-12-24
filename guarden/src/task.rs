@@ -78,7 +78,38 @@ impl<Spawner: TaskSpawner<Task>, Task: ?Sized> Debug for DetachableTask<Spawner,
     }
 }
 
+impl<Spawner: TaskSpawner<Task>, Task> DetachableTask<Spawner, Task> {
+    /// Creates a detachable task with an explicit spawner, with or without Tokio.
+    ///
+    /// The task starts in inline polling mode and only moves to `spawner`
+    /// when detached (explicitly or by drop before completion).
+    ///
+    /// With the `()` identity spawner, detachment ignores the returned task and
+    /// therefore drops it without scheduling it.
+    pub fn new(spawner: Spawner, task: Task) -> Self {
+        Self::from_boxed(spawner, Box::pin(task))
+    }
+}
+
 impl<Spawner: TaskSpawner<Task>, Task: ?Sized> DetachableTask<Spawner, Task> {
+    /// Creates a detachable task from an already-pinned, heap-allocated task.
+    ///
+    /// Unlike [`new`](Self::new), this accepts a pre-pinned
+    /// `BoxTask<Task>` and does **not** perform an additional heap allocation.
+    /// Use this when the task is already on the heap (e.g. produced by
+    /// type-erased guards).
+    pub fn from_boxed(spawner: Spawner, task: BoxTask<Task>) -> Self {
+        DetachableTask {
+            guard: ContextGuard::assemble(
+                DetachableTaskContext {
+                    spawner,
+                    task: Some(task),
+                },
+                DetachableTaskGuard,
+            ),
+        }
+    }
+
     /// Forces detachment immediately.
     ///
     /// If the inner task has not completed yet, it is handed to the configured
@@ -184,39 +215,6 @@ cfg_select! {
     _ => {
         /// Default policy without Tokio: return tasks unchanged without scheduling them.
         pub type DefaultSpawner = ();
-    }
-}
-
-impl<Spawner: TaskSpawner<Task>, Task: ?Sized> DetachableTask<Spawner, Task> {
-    /// Creates a detachable task from an already-pinned, heap-allocated task.
-    ///
-    /// Unlike [`new`](Self::new), this accepts a pre-pinned
-    /// `BoxTask<Task>` and does **not** perform an additional heap allocation.
-    /// Use this when the task is already on the heap (e.g. produced by
-    /// type-erased guards).
-    pub fn from_boxed(spawner: Spawner, task: BoxTask<Task>) -> Self {
-        DetachableTask {
-            guard: ContextGuard::assemble(
-                DetachableTaskContext {
-                    spawner,
-                    task: Some(task),
-                },
-                DetachableTaskGuard,
-            ),
-        }
-    }
-}
-
-impl<Spawner: TaskSpawner<Task>, Task> DetachableTask<Spawner, Task> {
-    /// Creates a detachable task with an explicit spawner, with or without Tokio.
-    ///
-    /// The task starts in inline polling mode and only moves to `spawner`
-    /// when detached (explicitly or by drop before completion).
-    ///
-    /// With the `()` identity spawner, detachment ignores the returned task and
-    /// therefore drops it without scheduling it.
-    pub fn new(spawner: Spawner, task: Task) -> Self {
-        Self::from_boxed(spawner, Box::pin(task))
     }
 }
 
