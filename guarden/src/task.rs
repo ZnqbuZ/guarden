@@ -44,9 +44,8 @@ impl<Spawner: TaskSpawner<Task>, Task: ?Sized> Action<DetachableTaskContext<Spaw
 /// Completion depends on that spawner's policy and its executor remaining available.
 ///
 /// [`From`] uses [`DefaultSpawner`]: Tokio with the `tokio` feature, or the `()`
-/// identity spawner without it. Detachment ignores the identity spawner's return
-/// value, dropping the unfinished task; awaiting still polls inline. Use [`new`](Self::new) or
-/// [`assemble`](Self::assemble) to choose a spawner explicitly.
+/// spawner without it, which drops the unfinished task; awaiting still polls inline. Use
+/// [`new`](Self::new) or [`assemble`](Self::assemble) to choose a spawner explicitly.
 ///
 /// The task can also be polled by reference, for example as `&mut task` in `select!`,
 /// and be awaited, [detached](Self::detach), or [reclaimed](Self::reclaim) afterwards.
@@ -88,8 +87,7 @@ impl<Spawner: TaskSpawner<Task>, Task> DetachableTask<Spawner, Task> {
     /// The task starts in inline polling mode and only moves to `spawner`
     /// when detached (explicitly or by drop before completion).
     ///
-    /// With the `()` identity spawner, detachment ignores the returned task and
-    /// therefore drops it without scheduling it.
+    /// With the `()` spawner, detachment drops the task without scheduling it.
     pub fn new(spawner: Spawner, task: Task) -> Self {
         Self::assemble(spawner, Box::pin(task))
     }
@@ -137,47 +135,39 @@ impl<Spawner: TaskSpawner<Task>, Task: ?Sized> DetachableTask<Spawner, Task> {
 ///
 /// Implement this trait to integrate with a runtime or custom executor.
 ///
-/// The guard discards [`spawn`](Self::spawn)'s return value. To preserve execution,
-/// transfer the task to an executor or queue that retains it independently of
-/// that value. The `()` identity spawner returns the task unchanged; on guard
-/// detachment that returned task is dropped because the return value is ignored.
+/// Nothing is returned, because nobody waits for a detached task. To preserve execution,
+/// transfer the task to an executor or queue that retains it. If you need a handle for it,
+/// spawn the [reclaimed](DetachableTask::reclaim) task yourself.
+///
+/// Functions and closures that take the task are spawners as well, and what they return is
+/// dropped. That is fine for Tokio's `JoinHandle`, but a handle that cancels its task on drop
+/// has to be detached first, as in `|task| smol::spawn(task).detach()`.
 pub trait TaskSpawner<Task: ?Sized> {
-    /// Return type of the spawn operation.
-    type Output;
-
     /// Consumes `self` and handles `task` according to the spawner's policy.
-    fn spawn(self, task: BoxTask<Task>) -> Self::Output;
+    fn spawn(self, task: BoxTask<Task>);
 }
 
 impl<F, Output, Task: ?Sized> TaskSpawner<Task> for F
 where
     F: FnOnce(BoxTask<Task>) -> Output,
 {
-    type Output = Output;
-
     #[inline]
-    fn spawn(self, task: BoxTask<Task>) -> Self::Output {
-        self(task)
+    fn spawn(self, task: BoxTask<Task>) {
+        self(task);
     }
 }
 
-/// Identity spawner: returns the pinned task unchanged, without polling or scheduling it.
-///
-/// The caller retains ownership through the return value. Guard detachment
-/// ignores that value, so the returned task is then dropped.
+/// Drops the pinned task, without polling or scheduling it.
 impl<Task: ?Sized> TaskSpawner<Task> for () {
-    type Output = BoxTask<Task>;
-
     #[inline]
-    fn spawn(self, task: BoxTask<Task>) -> Self::Output {
-        task
+    fn spawn(self, task: BoxTask<Task>) {
+        drop(task);
     }
 }
 
 cfg_select! {
     feature = "tokio" => {
         use tokio::runtime::Handle;
-        use tokio::task::JoinHandle;
 
         /// Tokio-backed spawner that spawns detached tasks onto a Tokio runtime.
         ///
@@ -204,11 +194,9 @@ cfg_select! {
             Task: ?Sized + Future + Send + 'static,
             <Task as Future>::Output: Send + 'static,
         {
-            type Output = JoinHandle<<Task as Future>::Output>;
-
             #[inline]
-            fn spawn(self, task: BoxTask<Task>) -> Self::Output {
-                self.handle.unwrap_or_else(|| Handle::current()).spawn(task)
+            fn spawn(self, task: BoxTask<Task>) {
+                self.handle.unwrap_or_else(|| Handle::current()).spawn(task);
             }
         }
 
@@ -217,13 +205,13 @@ cfg_select! {
     }
 
     _ => {
-        /// Default policy without Tokio: return tasks unchanged without scheduling them.
+        /// Default policy without Tokio: drop detached tasks without scheduling them.
         pub type DefaultSpawner = ();
     }
 }
 
 /// Creates a task with [`DefaultSpawner`]: Tokio when enabled, otherwise
-/// the `()` identity spawner. Awaiting polls inline in either configuration.
+/// the `()` spawner. Awaiting polls inline in either configuration.
 impl<Task> From<Task> for DetachableTask<DefaultSpawner, Task::IntoFuture>
 where
     Task: IntoFuture,
@@ -412,6 +400,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn detach_spawns_the_task_unless_it_is_finished() {
+        let (value_tx, value_rx) = oneshot::channel::<usize>();
+        let (done_tx, done_rx) = oneshot::channel();
+        let future = async move {
+            let value = value_rx.await.expect("value sender should still exist");
+            let _ = done_tx.send(value + 1);
+        };
+
+        // The `JoinHandle` that `tokio::spawn` returns is dropped.
+        DetachableTask::new(tokio::spawn, future).detach();
+        value_tx
+            .send(41)
+            .expect("detached task should own the receiver");
+        assert_eq!(done_rx.await, Ok(42));
+
+        let mut task = DetachableTask::new(|_| panic!("nothing is left to spawn"), async { 7 });
+        assert_eq!((&mut task).await, 7);
+        task.detach();
+    }
+
+    #[tokio::test]
     async fn poll_by_reference_then_reclaim() {
         let (value_tx, value_rx) = oneshot::channel();
         let mut task = DetachableTask::from(async move { value_rx.await.unwrap() });
@@ -484,7 +493,6 @@ mod tests {
         #[derive(Clone)]
         struct MockSpawner(Arc<AtomicUsize>);
         impl<T> crate::task::TaskSpawner<T> for MockSpawner {
-            type Output = ();
             fn spawn(self, _task: crate::task::BoxTask<T>) {
                 self.0.fetch_add(1, Ordering::SeqCst);
             }

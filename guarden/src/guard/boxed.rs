@@ -139,10 +139,8 @@ impl<Spawner: TaskSpawner<Self>, A, Task: Future> BoxedTask for Spawn<Spawner, A
 pub struct BoxedSpawner;
 
 impl<Task: ?Sized + BoxedTask> TaskSpawner<Task> for BoxedSpawner {
-    type Output = ();
-
     #[inline]
-    fn spawn(self, task: BoxTask<Task>) -> Self::Output {
+    fn spawn(self, task: BoxTask<Task>) {
         task.spawn()
     }
 }

@@ -37,12 +37,10 @@ fn custom_spawner_resumes_pending_work_without_a_runtime() {
 #[cfg(not(feature = "tokio"))]
 #[test]
 fn default_async_apis_work_without_tokio() {
-    use guarden::task::{DefaultSpawner, TaskSpawner};
+    use guarden::task::DefaultSpawner;
     use std::rc::Rc;
 
     let _: () = DefaultSpawner::default();
-    let mut task = ().spawn(Box::pin(async { 42 }));
-    assert_eq!(poll_once(task.as_mut()), Poll::Ready(42));
 
     let mut task = Box::pin(DetachableTask::from(async { 42 }));
     assert_eq!(poll_once(task.as_mut()), Poll::Ready(42));

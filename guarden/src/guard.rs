@@ -31,7 +31,7 @@ impl<Context, A: Action<Context>> ContextGuard<Context, A> {
     /// asynchronous based on the closure's return type. If the closure returns
     /// `()`, it will be a synchronous guard. If it returns a `Future`, it will
     /// be an asynchronous guard using [`crate::task::DefaultSpawner`]. Without
-    /// Tokio, detachment ignores the identity spawner's returned task, dropping it. Use
+    /// Tokio, this is `()`, which drops a detached task. Use
     /// [`with_spawner`](Self::with_spawner) to choose a different policy.
     ///
     /// **Note on generics:** The seemingly unused `_Output` generic parameter and the
