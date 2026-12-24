@@ -587,6 +587,57 @@ mod tests {
         assert_eq!(len, 3);
     }
 
+    #[test]
+    #[deny(unused_braces)]
+    fn single_expression_block_does_not_warn() {
+        assert_eq!(crate::guard!(sync [n = 1usize] { n + 1 }).trigger(), 2);
+        assert_eq!(
+            crate::guard!(sync export(wrapped) [n = 1usize] { n + 1 }).trigger(),
+            2
+        );
+    }
+
+    #[test]
+    #[deny(unused_braces)]
+    fn forwarded_block_does_not_warn() {
+        macro_rules! block {
+            ($captures:tt $body:block) => {
+                crate::guard!(sync $captures $body)
+            };
+        }
+        macro_rules! expr {
+            ($captures:tt $body:expr) => {
+                crate::guard!($captures $body)
+            };
+        }
+
+        assert_eq!(block!([n = 1usize] { n + 1 }).trigger(), 2);
+        expr!([text = String::new()] { drop(text) }).trigger();
+    }
+
+    #[test]
+    #[deny(unused_variables)]
+    fn body_may_start_with_inner_attributes() {
+        let guard = crate::guard!(sync [n = 1usize] {
+            #![allow(unused_variables)]
+            let unused = 0;
+            n + 1
+        });
+        assert_eq!(guard.trigger(), 2);
+    }
+
+    #[test]
+    fn body_may_be_several_statements_without_braces() {
+        let calls = AtomicUsize::new(0);
+        {
+            crate::defer! {
+                calls.fetch_add(1, Ordering::SeqCst);
+                calls.fetch_add(10, Ordering::SeqCst);
+            }
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 11);
+    }
+
     #[tokio::test]
     async fn defuse_async_does_not_execute() {
         let called = Arc::new(AtomicUsize::new(0));

@@ -1,9 +1,10 @@
 //! The parsed input of the macro, which the code is generated from.
 
 use proc_macro2::TokenStream;
+use quote::quote;
 use syn::parse::{Parse, ParseStream};
-use syn::token::Bracket;
-use syn::{Error, Ident, Result, Token, bracketed, parenthesized};
+use syn::token::{Brace, Bracket};
+use syn::{Error, Ident, Result, Token, braced, bracketed, parenthesized};
 
 use super::args::{Capture, Export, Mode, kw};
 
@@ -16,6 +17,7 @@ pub(super) struct Input {
     pub(super) move_token: Option<Token![move]>,
     pub(super) captures: Vec<Capture>,
     pub(super) sync_token: Option<kw::sync>,
+    /// The body, as the block of a closure.
     pub(super) body: TokenStream,
 }
 
@@ -56,7 +58,7 @@ impl Parse for Input {
             Vec::new()
         };
 
-        let body = input.parse()?;
+        let body = block(input)?;
 
         Ok(Self {
             krate,
@@ -68,4 +70,23 @@ impl Parse for Input {
             body,
         })
     }
+}
+
+/// The rest of `input` as the block of a closure.
+///
+/// A block stays as it is, or rustc would report the user's own braces as unused. Only one with
+/// inner attributes needs another around it: they are an error in the block of a closure.
+fn block(input: ParseStream<'_>) -> Result<TokenStream> {
+    let rest = input.fork();
+    let body = input.parse()?;
+    // This also finds the block in a `$body:block` or `$body:expr` of another macro, because
+    // syn looks through the invisible group around it.
+    if rest.peek(Brace) {
+        let content;
+        braced!(content in rest);
+        if rest.is_empty() && !(content.peek(Token![#]) && content.peek2(Token![!])) {
+            return Ok(body);
+        }
+    }
+    Ok(quote!({ #body }))
 }

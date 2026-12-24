@@ -83,7 +83,7 @@ impl Input {
     fn call(&self, context: TokenStream, pattern: TokenStream) -> TokenStream {
         let (krate, move_token, body) = (&self.krate, &self.move_token, &self.body);
         let guard = quote!(#krate::guard::ContextGuard);
-        let closure = quote!(#move_token |#pattern| { #body });
+        let closure = quote!(#move_token |#pattern| #body);
         if self.sync_token.is_some() {
             quote!(#guard::sync(#context, #closure))
         } else {
