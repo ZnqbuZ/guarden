@@ -199,7 +199,7 @@ detached task.
 | API | Without `tokio` | With `tokio` (default) |
 | --- | --- | --- |
 | Synchronous guards and macros | Available | Available |
-| `DetachableTask::new(spawner, future)` / `from_boxed(spawner, future)` | Explicit spawner | Explicit spawner |
+| `DetachableTask::new(spawner, future)` / `assemble(spawner, boxed_future)` | Explicit spawner | Explicit spawner |
 | `ContextGuard::with_spawner(context, spawner, action)` | Explicit spawner | Explicit spawner |
 | Inferred async macro bodies / `DetachableTask::from(future)` | Await inline; discard unfinished work on detachment | Await inline; spawn unfinished work on detachment |
 | `DefaultSpawner` | Use `()` (identity) | Use `TokioHandle` |

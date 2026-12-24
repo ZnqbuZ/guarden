@@ -46,7 +46,7 @@ impl<Spawner: TaskSpawner<Task>, Task: ?Sized> Action<DetachableTaskContext<Spaw
 /// [`From`] uses [`DefaultSpawner`]: Tokio with the `tokio` feature, or the `()`
 /// identity spawner without it. Detachment ignores the identity spawner's return
 /// value, dropping the unfinished task; awaiting still polls inline. Use [`new`](Self::new) or
-/// [`from_boxed`](Self::from_boxed) to choose a spawner explicitly.
+/// [`assemble`](Self::assemble) to choose a spawner explicitly.
 ///
 /// The task can also be polled by reference, for example as `&mut task` in `select!`,
 /// and be awaited, [detached](Self::detach), or [reclaimed](Self::reclaim) afterwards.
@@ -91,7 +91,7 @@ impl<Spawner: TaskSpawner<Task>, Task> DetachableTask<Spawner, Task> {
     /// With the `()` identity spawner, detachment ignores the returned task and
     /// therefore drops it without scheduling it.
     pub fn new(spawner: Spawner, task: Task) -> Self {
-        Self::from_boxed(spawner, Box::pin(task))
+        Self::assemble(spawner, Box::pin(task))
     }
 }
 
@@ -102,7 +102,7 @@ impl<Spawner: TaskSpawner<Task>, Task: ?Sized> DetachableTask<Spawner, Task> {
     /// `BoxTask<Task>` and does **not** perform an additional heap allocation.
     /// Use this when the task is already on the heap (e.g. produced by
     /// type-erased guards).
-    pub fn from_boxed(spawner: Spawner, task: BoxTask<Task>) -> Self {
+    pub fn assemble(spawner: Spawner, task: BoxTask<Task>) -> Self {
         DetachableTask {
             guard: ContextGuard::assemble(
                 DetachableTaskContext {

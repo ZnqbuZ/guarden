@@ -158,7 +158,7 @@ where
 
     fn fire(mut self: Box<Self>, context: Context) -> Self::Output {
         self.state = ActionState::Fired(self.ignite(context));
-        DetachableTask::from_boxed(BoxedSpawner, Pin::from(self))
+        DetachableTask::assemble(BoxedSpawner, Pin::from(self))
     }
 }
 
