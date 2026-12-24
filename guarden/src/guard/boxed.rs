@@ -75,6 +75,11 @@ where
     /// Synchronous guards become a [`LocalBoxSyncGuard`] and asynchronous guards a
     /// [`LocalBoxAsyncGuard`]. Neither these guards nor their tasks are `Send`.
     ///
+    /// Guards that are already boxed can become local, too. A [`BoxSyncGuard`] keeps its box. A
+    /// [`BoxAsyncGuard`] needs another small one, and the type of the result has to be known,
+    /// for example from a struct field: it could also be a
+    /// `LocalBoxGuard<'a, Context, BoxDetachableTask<'a, Output>>`, whose task is still `Send`.
+    ///
     /// The spawner of an async guard has to accept more than one task type here as well. With
     /// Tokio, use `TokioLocal` instead of `spawn_local`:
     ///
@@ -394,6 +399,16 @@ where
     }
 }
 
+/// Keeps the box, and only forgets that it is `Send`.
+impl<'a, Context, Output> From<BoxAction<'a, Context, Output>>
+    for LocalBoxAction<'a, Context, Output>
+{
+    #[inline]
+    fn from(action: BoxAction<'a, Context, Output>) -> Self {
+        Self(action.0)
+    }
+}
+
 /// Like [`BoxSyncGuard`], without having to be `Send`.
 pub type LocalBoxSyncGuard<'a, Context = (), Output = ()> = LocalBoxGuard<'a, Context, Output>;
 
@@ -424,6 +439,23 @@ where
     #[inline]
     fn from(action: Spawn<Spawner, A>) -> Self {
         Self::new(BoxedSpawn::new(action))
+    }
+}
+
+/// Adds another box, because the action now returns a task of another type.
+impl<'a, 'task, Context, Output> From<BoxAction<'a, Context, BoxDetachableTask<'task, Output>>>
+    for LocalBoxAction<'a, Context, LocalBoxDetachableTask<'a, Output>>
+where
+    'task: 'a,
+    Context: 'a,
+    Output: 'a,
+{
+    #[inline]
+    fn from(action: BoxAction<'a, Context, BoxDetachableTask<'task, Output>>) -> Self {
+        Self::new(|context| {
+            let task = action.fire(context).reclaim();
+            LocalBoxDetachableTask::assemble(BoxedSpawner, task.expect("task has not finished"))
+        })
     }
 }
 

@@ -1,6 +1,7 @@
 //! Counts how often guards allocate, because the documentation makes promises about it.
 
 use guarden::guard;
+use guarden::guard::boxed::LocalBoxAsyncGuard;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::pin::pin;
@@ -50,6 +51,8 @@ fn sync_guards_only_allocate_for_their_box() {
     assert_eq!(allocations(|| guard(1).boxed().boxed().trigger()), 1);
     let local = || guard(1).boxed_local().boxed_local();
     assert_eq!(allocations(|| local().trigger()), 1);
+    let local = || guard(1).boxed().boxed_local();
+    assert_eq!(allocations(|| local().trigger()), 1);
 }
 
 #[test]
@@ -65,4 +68,8 @@ fn async_guards_allocate_once_boxed_or_not() {
     assert_eq!(allocations(|| finish(boxed().trigger())), 1);
     let local = || guard(1).boxed_local().boxed_local();
     assert_eq!(allocations(|| finish(local().trigger())), 1);
+
+    // Unless its task changes from one type to another.
+    let local = || -> LocalBoxAsyncGuard<'_> { guard(1).boxed().boxed_local() };
+    assert_eq!(allocations(|| finish(local().trigger())), 2);
 }

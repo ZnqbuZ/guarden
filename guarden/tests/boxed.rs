@@ -1,8 +1,12 @@
 use guarden::guard;
 use guarden::guard::ContextGuard;
 use guarden::guard::action::Action;
-use guarden::guard::boxed::{BoxAction, BoxGuard, BoxSyncGuard, BoxedAction};
+use guarden::guard::boxed::{
+    BoxAction, BoxAsyncGuard, BoxDetachableTask, BoxGuard, BoxSyncGuard, BoxedAction,
+    LocalBoxAsyncGuard, LocalBoxGuard, LocalBoxSyncGuard,
+};
 use guarden::task::{BoxTask, DetachableTask, TaskSpawner};
+use std::cell::Cell;
 use std::fmt::Debug;
 use std::future::poll_fn;
 use std::mem::{replace, take};
@@ -108,6 +112,7 @@ fn boxing_does_not_change_what_sync_guards_do() {
     );
     assert_eq!(observe(|log| guard(log).boxed()), steps);
     assert_eq!(observe(|log| guard(log).boxed_local()), steps);
+    assert_eq!(observe(|log| guard(log).boxed().boxed_local()), steps);
 }
 
 #[test]
@@ -207,6 +212,36 @@ fn boxing_does_not_change_what_async_guards_do() {
     );
     assert_eq!(observe(|log| guard(log).boxed()), steps);
     assert_eq!(observe(|log| guard(log).boxed_local()), steps);
+
+    // The task of a boxed guard can become local as well, or stay `Send`.
+    let local = |log| -> LocalBoxAsyncGuard<'_, usize, usize> { guard(log).boxed().boxed_local() };
+    assert_eq!(observe(local), steps);
+    let send = |log| -> LocalBoxGuard<'_, usize, BoxDetachableTask<'_, usize>> {
+        guard(log).boxed().boxed_local()
+    };
+    assert_eq!(observe(send), steps);
+}
+
+#[test]
+fn boxed_guards_fit_in_with_local_ones() {
+    // `Cell` makes the closures `!Send`, and they borrow it.
+    let sum = Cell::new(0);
+    let add = |n: i32| sum.set(sum.get() + n);
+
+    let sync: BoxSyncGuard<'static> = guard!(move {}).boxed();
+    let guards: [LocalBoxSyncGuard<'_>; 2] = [guard!({ add(1) }).boxed_local(), sync.boxed_local()];
+    drop(guards);
+    assert_eq!(sum.get(), 1);
+
+    let task: BoxAsyncGuard<'static> = guard!(spawner(()) => async move {}).boxed();
+    let guards: [LocalBoxAsyncGuard<'_>; 2] = [
+        guard!(spawner(()) => async { add(2) }).boxed_local(),
+        task.boxed_local(),
+    ];
+    for guard in guards {
+        assert_eq!(poll_once(Pin::new(&mut guard.trigger())), Poll::Ready(()));
+    }
+    assert_eq!(sum.get(), 3);
 }
 
 #[test]
