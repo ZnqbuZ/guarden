@@ -2,14 +2,8 @@ use crate::guard::ContextGuard;
 use crate::guard::action::{Action, ActionState, Spawn};
 use crate::task::{BoxTask, DetachableTask, TaskSpawner};
 use alloc::boxed::Box;
+use core::fmt::{self, Debug};
 use core::pin::Pin;
-use derive_more::{Debug, Deref, DerefMut};
-
-/// A trait for guards that can be boxed into a type-erased form.
-pub trait ActionBoxExt<Context> {
-    type Boxed: Action<Context>;
-    fn boxed(self) -> Self::Boxed;
-}
 
 impl<Context, A> ContextGuard<Context, A>
 where
@@ -20,14 +14,19 @@ where
     /// For synchronous guards, this produces a [`BoxSyncGuard`] with a single allocation.
     /// For asynchronous guards, this produces a [`BoxAsyncGuard`] that reuses a single
     /// allocation for both the closure and the resulting future.
+    ///
+    /// The guard may borrow. If it is asynchronous, this is up to its spawner: Tokio needs
+    /// futures that own everything, because they can outlive the scope.
+    ///
+    /// If the action is a type of your own, implement [`BoxedAction`] for it and use
+    /// `guard.map(BoxAction::new)`, or turn it into a closure first:
+    /// `guard.map(|action| |context| action.fire(context)).boxed()`.
     #[inline]
-    pub fn boxed<Output>(self) -> BoxContextGuard<Context, Output>
+    pub fn boxed<'a, Output>(self) -> BoxGuard<'a, Context, Output>
     where
-        A: ActionBoxExt<Context, Boxed = BoxAction<Context, Output>>,
+        A: Into<BoxAction<'a, Context, Output>>,
     {
-        BoxContextGuard {
-            guard: self.map(ActionBoxExt::boxed),
-        }
+        self.map(Into::into)
     }
 }
 
@@ -37,83 +36,107 @@ where
 /// For asynchronous guards, the boxed value transitions in place from holding the closure
 /// to holding the produced future when fired. This in-place transition is what keeps
 /// [`ContextGuard::boxed`] on the async path down to a single heap allocation.
-pub trait BoxedAction<Context> {
-    type Output;
-    fn fire(self: Box<Self>, context: Context) -> Self::Output;
-}
-
-// Blanket Boxing for any type that implements BoxAction
-impl<Context, A> ActionBoxExt<Context> for A
-where
-    A: BoxedAction<Context> + Send + 'static,
-{
-    type Boxed = BoxAction<Context, A::Output>;
-
-    #[inline]
-    fn boxed(self) -> Self::Boxed {
-        BoxAction(Box::new(self))
-    }
+///
+/// `fire` receives the box, so a type of your own can use it again in the same way.
+pub trait BoxedAction<Context, Output> {
+    fn fire(self: Box<Self>, context: Context) -> Output;
 }
 
 /// A boxed, type-erased action.
-pub struct BoxAction<Context, Output>(Box<dyn BoxedAction<Context, Output = Output> + Send>);
+pub struct BoxAction<'a, Context, Output>(Box<dyn BoxedAction<Context, Output> + Send + 'a>);
 
 // SAFETY: `&BoxAction` gives no access to the action, which is only reached by value, so
 // sharing a `BoxAction` between threads never shares its contents.
-unsafe impl<Context, Output> Sync for BoxAction<Context, Output> {}
+unsafe impl<Context, Output> Sync for BoxAction<'_, Context, Output> {}
 
-impl<Context, Output> Action<Context> for BoxAction<Context, Output> {
+impl<'a, Context, Output> BoxAction<'a, Context, Output> {
+    /// Boxes a closure or another [`BoxedAction`].
+    #[inline]
+    pub fn new(action: impl BoxedAction<Context, Output> + Send + 'a) -> Self {
+        Self(Box::new(action))
+    }
+}
+
+impl<Context, Output> Debug for BoxAction<'_, Context, Output> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BoxAction").finish_non_exhaustive()
+    }
+}
+
+impl<Context, Output> Action<Context> for BoxAction<'_, Context, Output> {
     type Output = Output;
+
     #[inline]
     fn fire(self, context: Context) -> Self::Output {
         self.0.fire(context)
     }
 }
 
-#[must_use = "if you don't bind a guard to a variable, its action executes immediately (e.g., `let _g = guard!(...);`)"]
-#[repr(transparent)]
-#[derive(Debug, Deref, DerefMut)]
-pub struct BoxContextGuard<Context, Output> {
-    guard: ContextGuard<Context, BoxAction<Context, Output>>,
-}
-
-impl<Context, Output> BoxContextGuard<Context, Output> {
-    #[inline]
-    pub fn disassemble(self) -> (Context, BoxAction<Context, Output>) {
-        self.guard.disassemble()
-    }
-
-    #[inline]
-    pub fn trigger(self) -> Output {
-        self.guard.trigger()
-    }
-
-    #[inline]
-    pub fn defuse(self) -> Context {
-        self.guard.defuse()
-    }
-}
+/// A boxed, type-erased guard, synchronous or asynchronous.
+///
+/// It may borrow for `'a`, `Context` is the type of its captures, and `Output` is what
+/// [`trigger`](ContextGuard::trigger) returns. [`BoxSyncGuard`] and [`BoxAsyncGuard`] are short
+/// for the two cases.
+pub type BoxGuard<'a, Context = (), Output = ()> =
+    ContextGuard<Context, BoxAction<'a, Context, Output>>;
 
 // region Sync
 
-impl<Context, F, Output> BoxedAction<Context> for F
+impl<Context, F, Output> BoxedAction<Context, Output> for F
 where
     F: FnOnce(Context) -> Output,
 {
-    type Output = Output;
-
     #[inline]
-    fn fire(self: Box<Self>, context: Context) -> Self::Output {
+    fn fire(self: Box<Self>, context: Context) -> Output {
         (*self)(context)
     }
 }
 
-/// A boxed, type-erased synchronous guard.
+impl<'a, Context, F, Output> From<F> for BoxAction<'a, Context, Output>
+where
+    F: FnOnce(Context) -> Output + Send + 'a,
+{
+    #[inline]
+    fn from(action: F) -> Self {
+        Self::new(action)
+    }
+}
+
+/// A boxed, type-erased synchronous guard, whose body returns `Output`.
 ///
 /// Boxing erases the closure type, allowing guards to be stored in structs
 /// and collections. Use [`ContextGuard::boxed`] on a sync guard to obtain
 /// this type.
-pub type BoxSyncGuard<Context, Output = ()> = BoxContextGuard<Context, Output>;
+///
+/// The lifetime is `'static` if the guard owns everything, and a shorter one if it borrows:
+///
+/// ```rust
+/// use guarden::guard;
+/// use guarden::guard::boxed::BoxSyncGuard;
+/// use std::sync::atomic::{AtomicUsize, Ordering};
+///
+/// #[derive(Default)]
+/// struct Gate {
+///     visitors: AtomicUsize,
+/// }
+///
+/// impl Gate {
+///     fn enter(&self) -> BoxSyncGuard<'_> {
+///         self.visitors.fetch_add(1, Ordering::SeqCst);
+///         guard!({
+///             self.visitors.fetch_sub(1, Ordering::SeqCst);
+///         })
+///         .boxed()
+///     }
+/// }
+///
+/// let gate = Gate::default();
+/// let visit = gate.enter();
+/// assert_eq!(gate.visitors.load(Ordering::SeqCst), 1);
+/// drop(visit);
+/// assert_eq!(gate.visitors.load(Ordering::SeqCst), 0);
+/// ```
+pub type BoxSyncGuard<'a, Context = (), Output = ()> = BoxGuard<'a, Context, Output>;
 
 // endregion
 
@@ -145,29 +168,45 @@ impl<Task: ?Sized + BoxedTask> TaskSpawner<Task> for BoxedSpawner {
     }
 }
 
-impl<Context, Spawner, A, Task> BoxedAction<Context> for Spawn<Spawner, A, Task>
-where
-    A: Action<Context, Output = Task> + 'static,
-    Task: Future + 'static,
-    Spawner: TaskSpawner<Self> + 'static,
-    Self: Send,
-{
-    type Output = DetachableTask<BoxedSpawner, dyn BoxedTask<Output = Task::Output> + Send>;
+/// The task of a triggered [`BoxAsyncGuard`].
+pub type BoxDetachableTask<'a, Output = ()> =
+    DetachableTask<BoxedSpawner, dyn BoxedTask<Output = Output> + Send + 'a>;
 
-    fn fire(mut self: Box<Self>, context: Context) -> Self::Output {
+impl<'a, Context, Spawner, A, Task> BoxedAction<Context, BoxDetachableTask<'a, Task::Output>>
+    for Spawn<Spawner, A, Task>
+where
+    A: Action<Context, Output = Task>,
+    Task: Future,
+    Spawner: TaskSpawner<Self>,
+    Self: Send + 'a,
+{
+    fn fire(mut self: Box<Self>, context: Context) -> BoxDetachableTask<'a, Task::Output> {
         self.state = ActionState::Fired(self.ignite(context));
         DetachableTask::assemble(BoxedSpawner, Pin::from(self))
     }
 }
 
-/// A boxed, type-erased asynchronous guard.
+impl<'a, Context, Spawner, A, Task> From<Spawn<Spawner, A, Task>>
+    for BoxAction<'a, Context, BoxDetachableTask<'a, Task::Output>>
+where
+    A: Action<Context, Output = Task> + Send + 'a,
+    Task: Future + Send + 'a,
+    Spawner: TaskSpawner<Spawn<Spawner, A, Task>> + Send + 'a,
+{
+    #[inline]
+    fn from(action: Spawn<Spawner, A, Task>) -> Self {
+        Self::new(action)
+    }
+}
+
+/// A boxed, type-erased asynchronous guard, whose body returns `Output`.
 ///
 /// The guard body and the future it produces share a single heap allocation:
 /// the boxed value transitions in place from holding the body to holding the
 /// future when fired. Use [`ContextGuard::boxed`] on an async guard to obtain
 /// this type.
-pub type BoxAsyncGuard<Context, Output = ()> =
-    BoxContextGuard<Context, DetachableTask<BoxedSpawner, dyn BoxedTask<Output = Output> + Send>>;
+pub type BoxAsyncGuard<'a, Context = (), Output = ()> =
+    BoxGuard<'a, Context, BoxDetachableTask<'a, Output>>;
 
 // endregion
 
@@ -175,7 +214,9 @@ pub type BoxAsyncGuard<Context, Output = ()> =
 mod tests {
     use super::*;
     use crate::guard;
+    use alloc::string::String;
     use alloc::sync::Arc;
+    use alloc::vec::Vec;
     use core::cell::Cell;
     use core::sync::atomic::{AtomicUsize, Ordering};
     use core::time::Duration;
@@ -248,6 +289,63 @@ mod tests {
         assert_eq!(fired.load(Ordering::SeqCst), 1);
     }
 
+    #[test]
+    fn sync_boxed_can_borrow() {
+        struct Undo<'a> {
+            steps: Vec<BoxSyncGuard<'a>>,
+        }
+
+        let (sum, count) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let step = 40;
+        let mut undo = Undo { steps: Vec::new() };
+        undo.steps.push(
+            guard!({
+                sum.fetch_add(step, Ordering::SeqCst);
+            })
+            .boxed(),
+        );
+        undo.steps.push(
+            guard!({
+                count.fetch_add(1, Ordering::SeqCst);
+            })
+            .boxed(),
+        );
+        // A guard that owns everything fits in as well.
+        let name = String::from("owned");
+        let owned: BoxSyncGuard<'static> = guard!(move { drop(name) }).boxed();
+        undo.steps.push(owned);
+
+        assert_eq!(sum.load(Ordering::SeqCst), 0);
+        drop(undo);
+        assert_eq!((sum.into_inner(), count.into_inner()), (40, 1));
+    }
+
+    #[tokio::test]
+    async fn boxed_types_do_not_need_a_context() {
+        struct Server {
+            closed: BoxSyncGuard<'static>,
+            stopped: BoxAsyncGuard<'static>,
+        }
+
+        let fired = Arc::new(AtomicUsize::new(0));
+        let (closed, stopped) = (fired.clone(), fired.clone());
+        let server = Server {
+            closed: guard!(move {
+                closed.fetch_add(1, Ordering::SeqCst);
+            })
+            .boxed(),
+            stopped: guard!(async move {
+                stopped.fetch_add(2, Ordering::SeqCst);
+            })
+            .boxed(),
+        };
+
+        server.stopped.trigger().await;
+        assert_eq!(fired.load(Ordering::SeqCst), 2);
+        server.closed.trigger();
+        assert_eq!(fired.load(Ordering::SeqCst), 3);
+    }
+
     #[tokio::test]
     async fn async_boxed_drop() {
         let fired = Arc::new(AtomicUsize::new(0));
@@ -302,6 +400,15 @@ mod tests {
         let boxed = guard!(async move { inner.await + 1 }).boxed();
 
         assert_eq!(boxed.trigger().await, 42);
+    }
+
+    #[tokio::test]
+    async fn async_boxed_can_borrow_if_its_spawner_allows_it() {
+        let name = String::from("ab");
+        let boxed: BoxAsyncGuard<'_, (), usize> =
+            ContextGuard::with_spawner((), (), |()| async { name.len() }).boxed();
+
+        assert_eq!(boxed.trigger().await, 2);
     }
 
     #[tokio::test]

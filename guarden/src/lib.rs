@@ -852,12 +852,12 @@ mod tests {
         assert_sync::<ContextGuard<alloc::string::String, fn(alloc::string::String)>>();
 
         // Boxed Sync
-        assert_send::<BoxSyncGuard<alloc::string::String, ()>>();
-        assert_sync::<BoxSyncGuard<alloc::string::String, ()>>();
+        assert_send::<BoxSyncGuard<'static, alloc::string::String, ()>>();
+        assert_sync::<BoxSyncGuard<'static, alloc::string::String, ()>>();
 
         // Boxed Async
-        assert_send::<BoxAsyncGuard<alloc::string::String, ()>>();
-        assert_sync::<BoxAsyncGuard<alloc::string::String, ()>>();
+        assert_send::<BoxAsyncGuard<'static, alloc::string::String, ()>>();
+        assert_sync::<BoxAsyncGuard<'static, alloc::string::String, ()>>();
     }
 }
 
