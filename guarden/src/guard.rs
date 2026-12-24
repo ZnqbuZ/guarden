@@ -5,9 +5,10 @@ pub mod boxed;
 
 use crate::task::TaskSpawner;
 use action::{Action, Infer, Spawn};
+use core::fmt::{self, Debug};
 use core::mem::ManuallyDrop;
+use core::ops::{Deref, DerefMut};
 use core::ptr;
-use derive_more::{Debug, Deref, DerefMut};
 
 /// RAII guard that owns a context value and executes a closure on drop.
 ///
@@ -19,12 +20,8 @@ use derive_more::{Debug, Deref, DerefMut};
 /// Its type contains the closure, so you cannot write it in a struct field or as a return
 /// type. The module [`boxed`] shows how to do that.
 #[must_use = "if you don't bind a guard to a variable, its action executes immediately (e.g., `let _g = guard!(...);`)"]
-#[derive(Debug, Deref, DerefMut)]
 pub struct ContextGuard<Context, A: Action<Context>> {
-    #[deref(forward)]
-    #[deref_mut(forward)]
     context: ManuallyDrop<Context>,
-    #[debug(skip)]
     action: ManuallyDrop<A>,
 }
 
@@ -197,6 +194,30 @@ impl<Context, A: Action<Context>> Drop for ContextGuard<Context, A> {
     }
 }
 
+impl<Context, A: Action<Context>> Deref for ContextGuard<Context, A> {
+    type Target = Context;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.context
+    }
+}
+
+impl<Context, A: Action<Context>> DerefMut for ContextGuard<Context, A> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.context
+    }
+}
+
+impl<Context: Debug, A: Action<Context>> Debug for ContextGuard<Context, A> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ContextGuard")
+            .field("context", &**self)
+            .finish_non_exhaustive()
+    }
+}
+
 #[cfg(all(test, feature = "tokio"))]
 mod tests {
     use super::*;
@@ -278,6 +299,15 @@ mod tests {
 
         // 10 + 1 + 100 = 111
         assert_eq!(state.load(Ordering::SeqCst), 111);
+    }
+
+    #[test]
+    fn debug_shows_only_the_context() {
+        let guard = ContextGuard::new(("db", 3), |_| {});
+        assert_eq!(
+            format!("{guard:?}"),
+            r#"ContextGuard { context: ("db", 3), .. }"#
+        );
     }
 
     #[tokio::test]
