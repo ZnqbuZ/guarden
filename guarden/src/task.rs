@@ -1,9 +1,7 @@
 use crate::guard::ContextGuard;
 use crate::guard::action::Action;
 use alloc::boxed::Box;
-use core::fmt;
-use core::fmt::Debug;
-use core::future::Future;
+use core::fmt::{self, Debug};
 use core::ops::DerefMut;
 use core::pin::Pin;
 use core::task::{Context, Poll};
@@ -113,9 +111,7 @@ pub trait TaskSpawner<Task: ?Sized> {
     type Output;
 
     /// Consumes `self` and handles `task` according to the spawner's policy.
-    fn spawn(self, task: BoxTask<Task>) -> Self::Output
-    where
-        Self: Sized;
+    fn spawn(self, task: BoxTask<Task>) -> Self::Output;
 }
 
 impl<F, Output, Task: ?Sized> TaskSpawner<Task> for F
@@ -303,8 +299,6 @@ impl<Spawner: TaskSpawner<Task>, Task: ?Sized + Future> FusedFuture
 
 #[cfg(all(test, feature = "tokio"))]
 mod tests {
-    extern crate alloc;
-
     use super::*;
     use alloc::sync::Arc;
     use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -492,8 +486,6 @@ mod tests {
 
     #[tokio::test]
     async fn double_poll_panics() {
-        use core::future::Future;
-        use core::future::IntoFuture;
         use std::pin::Pin;
         use std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
 
@@ -521,9 +513,6 @@ mod tests {
 
     #[test]
     fn custom_spawner() {
-        use alloc::sync::Arc;
-        use core::sync::atomic::{AtomicUsize, Ordering};
-
         #[derive(Clone)]
         struct MockSpawner(Arc<AtomicUsize>);
         impl<T> crate::task::TaskSpawner<T> for MockSpawner {

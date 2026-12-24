@@ -1,9 +1,7 @@
 use crate::guard;
 
 use crate::task::{DefaultSpawner, DetachableTask, TaskSpawner};
-use core::fmt;
-use core::fmt::Debug;
-use core::future::Future;
+use core::fmt::{self, Debug};
 use core::mem::take;
 use core::pin::Pin;
 use core::task::{Context, Poll};

@@ -9,8 +9,6 @@ categories.workspace = true
 description = "Scoped cleanup and async guards that await inline and detach on cancellation"
 readme = "../README.md"
 
-[lib]
-
 [features]
 default = ["tokio"]
 tokio = ["dep:tokio"]

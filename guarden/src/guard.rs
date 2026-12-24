@@ -249,7 +249,6 @@ mod tests {
 
         // Map the action to a new closure that does something else
         let mapped_guard = guard.map(|original_action| {
-            // We use action::closure instead of implementing Action manually
             move |s: Arc<AtomicUsize>| {
                 // Do something before
                 s.fetch_add(10, Ordering::SeqCst);
@@ -330,8 +329,6 @@ mod tests {
 
     #[tokio::test]
     async fn deref_mut_pin_future_poll() {
-        use core::future::Future;
-
         let mut future = ContextGuard::new(Box::pin(async { 42 }), |f| {
             drop(f);
         });

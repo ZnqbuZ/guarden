@@ -2,7 +2,6 @@ use crate::guard::ContextGuard;
 use crate::guard::action::{Action, ActionState, Spawn};
 use crate::task::{BoxTask, DetachableTask, TaskSpawner};
 use alloc::boxed::Box;
-use core::future::Future;
 use core::pin::Pin;
 use derive_more::{Debug, Deref, DerefMut};
 
@@ -93,7 +92,6 @@ impl<Context, Output> BoxContextGuard<Context, Output> {
 
 // region Sync
 
-// Specific BoxAction implementation for synchronous actions
 impl<Context, F, Output> BoxedAction<Context> for F
 where
     F: FnOnce(Context) -> Output,

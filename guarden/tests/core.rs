@@ -1,6 +1,6 @@
 use guarden::task::DetachableTask;
 use std::cell::Cell;
-use std::future::{Future, IntoFuture, poll_fn};
+use std::future::poll_fn;
 use std::pin::Pin;
 use std::task::{Context, Poll, Waker};
 
