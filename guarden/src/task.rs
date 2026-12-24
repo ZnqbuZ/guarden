@@ -172,6 +172,7 @@ impl<Task: ?Sized> TaskSpawner<Task> for () {
 pub mod tokio {
     use super::{BoxTask, TaskSpawner};
     use tokio::runtime::Handle;
+    use tokio::task::spawn_local;
 
     /// Tokio-backed spawner that spawns detached tasks onto a Tokio runtime.
     ///
@@ -201,6 +202,28 @@ pub mod tokio {
         #[inline]
         fn spawn(self, task: BoxTask<Task>) {
             self.handle.unwrap_or_else(|| Handle::current()).spawn(task);
+        }
+    }
+
+    /// Tokio-backed spawner for tasks that do not have to be `Send`.
+    ///
+    /// It hands detached tasks to [`spawn_local`], which panics unless local tasks can be
+    /// spawned at that point, as inside a [`LocalSet`](tokio::task::LocalSet).
+    ///
+    /// Use it instead of `spawn_local` itself for guards that get
+    /// [boxed](crate::guard::ContextGuard::boxed): these need a spawner that accepts more than
+    /// one type of task.
+    #[derive(Debug, Default, Clone, Copy)]
+    pub struct TokioLocal;
+
+    impl<Task> TaskSpawner<Task> for TokioLocal
+    where
+        Task: ?Sized + Future + 'static,
+        <Task as Future>::Output: 'static,
+    {
+        #[inline]
+        fn spawn(self, task: BoxTask<Task>) {
+            spawn_local(task);
         }
     }
 }
@@ -257,7 +280,10 @@ impl<Spawner: TaskSpawner<Task>, Task: ?Sized + Future> FusedFuture
 #[cfg(all(test, feature = "tokio"))]
 mod tests {
     use super::DetachableTask;
+    use super::tokio::TokioLocal;
+    use alloc::rc::Rc;
     use alloc::sync::Arc;
+    use core::cell::Cell;
     use core::pin::Pin;
     use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use core::task::{Context, Poll};
@@ -423,6 +449,24 @@ mod tests {
         let mut task = DetachableTask::new(|_| panic!("nothing is left to spawn"), async { 7 });
         assert_eq!((&mut task).await, 7);
         task.detach();
+    }
+
+    #[tokio::test]
+    async fn tokio_local_accepts_tasks_that_are_not_send() {
+        let done = Rc::new(Cell::new(false));
+        let task = {
+            let done = done.clone();
+            DetachableTask::new(TokioLocal, async move {
+                tokio::task::yield_now().await;
+                done.set(true);
+            })
+        };
+
+        let local = tokio::task::LocalSet::new();
+        local.run_until(async { task.detach() }).await;
+        // Completes once all tasks of the `LocalSet` have.
+        local.await;
+        assert!(done.get());
     }
 
     #[tokio::test]

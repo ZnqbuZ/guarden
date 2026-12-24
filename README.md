@@ -286,6 +286,10 @@ async fn main() {
 }
 ```
 
+`guarden::task::tokio::TokioLocal` does the same as `spawn_local` here. It also works
+for guards that get boxed, which hand another type of task to the spawner than plain
+ones: a closure only accepts a single type.
+
 Explicit spawners do not impose Tokio's `Send + 'static` bounds; your spawner
 determines those requirements. The `From` convenience implementation retains its
 `Send + 'static` bounds in both configurations.
