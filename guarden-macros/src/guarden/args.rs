@@ -39,33 +39,11 @@ pub(super) enum Mode {
 
 impl Parse for Mode {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
-        let lookahead = input.lookahead1();
-
-        if lookahead.peek(kw::stmt) {
-            input.parse::<kw::stmt>()?;
-            input.parse::<Token![;]>()?;
-
-            let mut_token = input.parse()?;
-
-            let guard = if input.peek(Ident) && input.peek2(Token![=>]) {
-                let ident: Ident = input.parse()?;
-                input.parse::<Token![=>]>()?;
-                ident
-            } else {
-                format_ident!("__guard")
-            };
-
-            return Ok(Self::Stmt(mut_token, guard));
+        kw::parse! {
+            input;
+            stmt => Self::Stmt(None, format_ident!("__guard")),
+            expr => Self::Expr,
         }
-
-        if lookahead.peek(kw::expr) {
-            input.parse::<kw::expr>()?;
-            input.parse::<Token![;]>()?;
-
-            return Ok(Self::Expr);
-        }
-
-        Err(lookahead.error())
     }
 }
 

@@ -70,7 +70,7 @@ pub mod task;
 /// {
 ///     let v5 = "5".to_string();
 ///     guarded! {
-///         guard => move export(all) [
+///         export(all) guard => move [
 ///             v1,
 ///             mut v2,
 ///             v3 = "3".to_string(),
@@ -95,10 +95,10 @@ pub mod task;
 ///
 /// #### Options
 ///
-/// > **Syntax Order:** The macro requires options to appear in the exact order shown below if they are used.
+/// > **Syntax Order:** `export(...) mut guard => move [ ... captures ... ] body`.
+/// > Options go to the left of `=>`, followed by the name of the guard. Without options and
+/// > name, leave out the `=>` as well.
 ///
-/// * `[mut] guard =>` (**Optional**): The name of the variable to which the guard will be bound. Can be prefixed with `mut` to allow mutable access to the guard. If omitted, a default hidden variable is used, and the guard will be automatically triggered at the end of the current scope.
-/// * `move` (**Optional**): Forces the underlying closure to take ownership of the captured variables.
 /// * `export(all)` | `export(wrapped)` (**Optional**): Controls which captured variables are re-exported (made accessible) to the surrounding scope after the macro invocation.
 ///   * `export(all)`: Re-exports all captured variables, including explicitly initialized ones (e.g., `a = a.clone()`). **Note: This may shadow existing local variables in the outer scope.**
 ///   * `export(wrapped)`: Wraps all captured variables in a local struct, which can be accessed via `Deref`/`DerefMut` of the guard. No bindings are exported to the outer scope.
@@ -110,6 +110,8 @@ pub mod task;
 ///   > the original bindings. This alters their type and ownership semantics. If you need to preserve
 ///   > original ownership, either capture them explicitly as references (`a = &mut a`), or use `export(wrapped)`.
 ///
+/// * `[mut] guard` (**Optional**): The name of the variable to which the guard will be bound. Can be prefixed with `mut` to allow mutable access to the guard. If omitted, a default hidden variable is used, and the guard will be automatically triggered at the end of the current scope.
+/// * `move` (**Optional**): Forces the underlying closure to take ownership of the captured variables.
 /// * `[ ... captures ... ]` (**Optional**): A comma-separated list of context variables to capture and make available within the guard. Supports:
 ///   * `mut arg = expr` (Mutable initialization)
 ///   * `arg = expr` (Immutable initialization)
@@ -250,7 +252,7 @@ pub mod task;
 /// let sink = Arc::new(AtomicUsize::new(0));
 /// {
 ///     guarded! {
-///         guard => export(all) [
+///         export(all) guard => [
 ///             mut a = 5usize,
 ///             b = 4usize,
 ///             sink = sink.clone()
@@ -275,7 +277,7 @@ pub mod task;
 /// let sink = Arc::new(AtomicUsize::new(0));
 /// {
 ///     guarded! {
-///         mut guard => export(wrapped) [
+///         export(wrapped) mut guard => [
 ///             mut a = 5usize,
 ///             b = 4usize,
 ///             sink = sink.clone()
@@ -352,8 +354,10 @@ macro_rules! guarded {
 ///
 /// #### Options
 ///
-/// > **Syntax Order:** The macro requires options to appear in the exact order shown below if they are used.
+/// > **Syntax Order:** `export(wrapped) => move [ ... captures ... ] body`.
+/// > Options go to the left of `=>`. Without options, leave out the `=>` as well.
 ///
+/// * `export(wrapped)` (**Optional**): Wraps all captured variables in a local struct, which can be accessed via `Deref`/`DerefMut` of the guard.
 /// * `move` (**Optional**): Forces the underlying closure to take ownership of the captured variables.
 /// * `[ ... captures ... ]` (**Optional**): A comma-separated list of context variables to capture and make available within the guard. Supports:
 ///   * `mut arg = expr` (Mutable initialization)
@@ -473,7 +477,7 @@ macro_rules! guarded {
 /// # use std::sync::atomic::{AtomicUsize, Ordering};
 /// # use std::sync::Arc;
 /// let sink = Arc::new(AtomicUsize::new(0));
-/// let mut guard = guard!(export(wrapped) [
+/// let mut guard = guard!(export(wrapped) => [
 ///     mut text = String::from("a"),
 ///     sink = sink.clone()
 /// ] {
@@ -568,7 +572,7 @@ mod tests {
 
     #[test]
     fn explicit_sync_infers_wrapped_capture_types() {
-        let mut guard = crate::guard!(export(wrapped) [mut text = String::from("a")] sync {
+        let mut guard = crate::guard!(export(wrapped) => [mut text = String::from("a")] sync {
             text.push('c');
             text
         });
@@ -592,7 +596,7 @@ mod tests {
     fn single_expression_block_does_not_warn() {
         assert_eq!(crate::guard!([n = 1usize] sync { n + 1 }).trigger(), 2);
         assert_eq!(
-            crate::guard!(export(wrapped) [n = 1usize] sync { n + 1 }).trigger(),
+            crate::guard!(export(wrapped) => [n = 1usize] sync { n + 1 }).trigger(),
             2
         );
     }
@@ -658,7 +662,7 @@ mod tests {
         let count = |n: usize| {
             calls.fetch_add(n, Ordering::SeqCst);
         };
-        let sync = count;
+        let (sync, export) = (count, count);
         macro_rules! sync {
             ($n:expr) => {
                 sync($n)
@@ -667,7 +671,16 @@ mod tests {
 
         crate::guard!(sync(1)).trigger();
         crate::guard!(sync!(10)).trigger();
-        assert_eq!(calls.load(Ordering::SeqCst), 11);
+        let all = 100;
+        crate::guard!(export(all)).trigger();
+        assert_eq!(calls.load(Ordering::SeqCst), 111);
+
+        {
+            crate::guarded!(export(all) export => [mut n = 0] count(n));
+            *n += 10_000;
+            export.trigger();
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 10_111);
     }
 
     #[tokio::test]

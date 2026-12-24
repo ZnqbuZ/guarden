@@ -38,7 +38,7 @@ use guarden::guard;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
-    let mut work = guard!(export(wrapped) [mut message = String::from("Hello")] async move {
+    let mut work = guard!(export(wrapped) => [mut message = String::from("Hello")] async move {
         tokio::task::yield_now().await;
         println!("{message}");
     });
@@ -109,7 +109,7 @@ bindings:
 ```rust
 use guarden::guard;
 
-let mut cleanup = guard!(export(wrapped) [
+let mut cleanup = guard!(export(wrapped) => [
     mut message = String::from("Hello")
 ] {
     message.push_str(" world!");
@@ -244,16 +244,17 @@ Captures are moved into the guard. To borrow an existing value, use an explicit
 reference such as `[state = &mut state]`. `export(wrapped)` changes how you access
 the context; it still transfers ownership of captures into the guard.
 
-Options, when present, must appear in this order:
+Options go to the left of `=>`, followed by the name of the guard:
 
 ```text
-guarded!([mut] name => move export(...) [captures] body);
-guard!(move export(wrapped) [captures] body)
+guarded!(export(...) [mut] name => move [captures] body);
+guard!(export(wrapped) => move [captures] body)
 ```
 
-Every option before `body` is optional. The brackets around `mut` above denote
-optional syntax; `[captures]` is the literal capture list. `guard!` returns a value
-and only accepts `export(wrapped)` as an explicit export mode.
+Everything before `body` is optional. Without options and name, leave out the `=>` as
+well. The brackets around `mut` above denote optional syntax; `[captures]` is the
+literal capture list. `guard!` returns a value, so it takes no name and only accepts
+`export(wrapped)` as an explicit export mode.
 
 The body is sync if it evaluates to `()`, and async if it evaluates to a future, such
 as an `async { ... }` block. Write a `sync { ... }` block to return any other value

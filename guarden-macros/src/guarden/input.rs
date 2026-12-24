@@ -3,7 +3,7 @@
 use proc_macro2::{TokenStream, TokenTree};
 use quote::quote;
 use syn::parse::{Parse, ParseStream};
-use syn::token::{Brace, Bracket};
+use syn::token::{Brace, Bracket, Paren};
 use syn::{Error, Ident, Result, Token, braced, bracketed, parenthesized};
 
 use super::args::{Capture, Export, Mode, kw};
@@ -26,26 +26,34 @@ impl Parse for Input {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
         input.parse::<Token![@]>()?;
         let krate = input.parse()?;
-        let mode = input.parse()?;
+        let mut mode = input.parse()?;
+        input.parse::<Token![;]>()?;
+
+        let mut export = None;
+        if arrow(input)? {
+            while !input.peek(Token![=>]) {
+                if input.peek(kw::export) && input.peek2(Paren) {
+                    let name = set(input, &mut export)?;
+                    if matches!(mode, Mode::Expr) && !matches!(export, Some(Export::Wrapped)) {
+                        return Err(Error::new_spanned(
+                            name,
+                            "only `export(wrapped)` is allowed in expression mode",
+                        ));
+                    }
+                } else if let Mode::Stmt(mut_token, guard) = &mut mode {
+                    *mut_token = input.parse()?;
+                    *guard = input.parse()?;
+                    break;
+                } else {
+                    return Err(input.error(
+                        "expected `export(wrapped)`: guards have no name in expression mode",
+                    ));
+                }
+            }
+            input.parse::<Token![=>]>()?;
+        }
 
         let move_token: Option<Token![move]> = input.parse()?;
-
-        let export = if let Some(kw) = input.parse::<Option<kw::export>>()? {
-            let export;
-            parenthesized!(export in input);
-            let export = export.parse()?;
-
-            if matches!(mode, Mode::Expr) && !matches!(export, Export::Wrapped) {
-                return Err(Error::new_spanned(
-                    kw,
-                    "Only `export(wrapped)` is allowed in expression mode",
-                ));
-            }
-
-            export
-        } else {
-            Export::Default
-        };
 
         let captures = if input.peek(Bracket) {
             let captures;
@@ -71,13 +79,35 @@ impl Parse for Input {
         Ok(Self {
             krate,
             mode,
-            export,
+            export: export.unwrap_or(Export::Default),
             move_token,
             captures,
             sync_token,
             body,
         })
     }
+}
+
+/// Whether there is a `=>`, with the options and the name of the guard to its left.
+///
+/// No body has one outside of brackets, so neither side can be mistaken for the other.
+fn arrow(input: ParseStream<'_>) -> Result<bool> {
+    let rest = input.fork();
+    while !rest.is_empty() && !rest.peek(Token![=>]) {
+        rest.parse::<TokenTree>()?;
+    }
+    Ok(!rest.is_empty())
+}
+
+/// Sets `option` to the value of `name(value)`, and returns the name.
+fn set<T: Parse>(input: ParseStream<'_>, option: &mut Option<T>) -> Result<Ident> {
+    let name = input.parse()?;
+    let value;
+    parenthesized!(value in input);
+    if option.replace(value.parse()?).is_some() {
+        return Err(Error::new_spanned(name, "this option is already set"));
+    }
+    Ok(name)
 }
 
 /// The keywords of a body that is a `sync` block, such as `sync move { ... }`.
