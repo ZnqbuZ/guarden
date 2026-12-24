@@ -679,6 +679,13 @@ mod tests {
         })
         .trigger();
         assert_eq!(len, 3);
+
+        let len = crate::guard!(export(wrapped) => [items = &mut vec![1, 2]] sync {
+            items.push(3);
+            items.len()
+        })
+        .trigger();
+        assert_eq!(len, 3);
     }
 
     #[test]

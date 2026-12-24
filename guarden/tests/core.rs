@@ -142,6 +142,22 @@ fn macro_spawner_lets_temporaries_outlive_an_immediate_trigger() {
 }
 
 #[test]
+fn macro_spawner_treats_wrapped_captures_like_others() {
+    // It is evaluated before they move, and all temporaries outlive an immediate trigger.
+    let text = String::from("ab");
+    let len = poll_once(Pin::new(
+        &mut guarden::guard!(
+            export(wrapped) spawner({ assert_eq!(text, "ab"); drop }) => [
+                text,
+                items = &mut vec![1, 2]
+            ] async move { text.len() + items.len() }
+        )
+        .trigger(),
+    ));
+    assert_eq!(len, Poll::Ready(4));
+}
+
+#[test]
 fn macros_keep_the_surrounding_future_send() {
     fn send<T: Send>(value: T) -> T {
         value
