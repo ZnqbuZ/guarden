@@ -1,12 +1,7 @@
 //! Actions, which define what a guard does when it is triggered or dropped.
 
-use crate::guard;
-
 use crate::task::{DefaultSpawner, DetachableTask, TaskSpawner};
 use core::fmt::{self, Debug};
-use core::mem::take;
-use core::pin::Pin;
-use core::task::{Context, Poll};
 
 /// Tokens that tell the two ways to infer a guard action apart.
 #[doc(hidden)]
@@ -41,65 +36,35 @@ where
     }
 }
 
-#[derive(Debug, Default)]
-pub(crate) enum ActionState<A, Output> {
-    #[default]
-    Empty,
-    Armed(A),
-    Fired(Output),
+/// The action of an async guard: it fires another action and wraps the resulting task in a
+/// [`DetachableTask`] with a spawner.
+pub struct Spawn<Spawner, A> {
+    pub(crate) spawner: Spawner,
+    pub(crate) action: A,
 }
 
-/// A wrapper that executes an asynchronous closure on a custom spawner when fired.
-pub struct Spawn<Spawner, A, Task> {
-    pub(crate) spawner: Option<Spawner>,
-    pub(crate) state: ActionState<A, Task>,
+impl<Spawner, A> Spawn<Spawner, A> {
+    #[inline]
+    pub(crate) fn new(spawner: Spawner, action: A) -> Self {
+        Self { spawner, action }
+    }
 }
 
-impl<Spawner, A, Task> Debug for Spawn<Spawner, A, Task> {
+impl<Spawner, A> Debug for Spawn<Spawner, A> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Spawn").finish_non_exhaustive()
     }
 }
 
-impl<Spawner, A, Task: Future> Future for Spawn<Spawner, A, Task> {
-    type Output = Task::Output;
-
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let this = unsafe { self.get_unchecked_mut() };
-        let state = &mut this.state as *mut ActionState<A, Task>;
-        let ActionState::Fired(output) = (unsafe { &mut *state }) else {
-            panic!("task polled after completion");
-        };
-        let guard = guard!([state] unsafe { *state = ActionState::Empty });
-        let poll = unsafe { Pin::new_unchecked(output).poll(cx) };
-        guard.defuse();
-        poll
-    }
-}
-
-impl<Spawner, A, Task> Spawn<Spawner, A, Task> {
-    #[inline]
-    pub(crate) fn ignite<Context>(&mut self, context: Context) -> Task
-    where
-        A: Action<Context, Output = Task>,
-    {
-        let ActionState::Armed(action) = take(&mut self.state) else {
-            unreachable!("action evaluated multiple times");
-        };
-        action.fire(context)
-    }
-}
-
-impl<Context, Spawner: TaskSpawner<Task>, A, Task> Action<Context> for Spawn<Spawner, A, Task>
+impl<Context, Spawner: TaskSpawner<Task>, A, Task> Action<Context> for Spawn<Spawner, A>
 where
     A: Action<Context, Output = Task>,
 {
     type Output = DetachableTask<Spawner, Task>;
 
     #[inline]
-    fn fire(mut self, context: Context) -> Self::Output {
-        let spawner = self.spawner.take().expect("action fired multiple times");
-        DetachableTask::new(spawner, self.ignite(context))
+    fn fire(self, context: Context) -> Self::Output {
+        DetachableTask::new(self.spawner, self.action.fire(context))
     }
 }
 
@@ -135,13 +100,10 @@ where
     F: FnOnce(Context) -> Task,
     DefaultSpawner: TaskSpawner<Task>,
 {
-    type Action = Spawn<DefaultSpawner, F, Task>;
+    type Action = Spawn<DefaultSpawner, F>;
 
     #[inline]
     fn infer(self) -> Self::Action {
-        Spawn {
-            spawner: Some(DefaultSpawner::default()),
-            state: ActionState::Armed(self),
-        }
+        Spawn::new(DefaultSpawner::default(), self)
     }
 }

@@ -26,11 +26,13 @@
 //! `BoxSyncGuard<'static, State>`, and you can access its fields as `guard.a` in the same way.
 
 use crate::guard::ContextGuard;
-use crate::guard::action::{Action, ActionState, Spawn};
+use crate::guard::action::{Action, Spawn};
 use crate::task::{BoxTask, DetachableTask, TaskSpawner};
 use alloc::boxed::Box;
 use core::fmt::{self, Debug};
+use core::mem::take;
 use core::pin::Pin;
+use core::task::{Context as TaskContext, Poll};
 
 impl<Context, A> ContextGuard<Context, A>
 where
@@ -44,6 +46,11 @@ where
     ///
     /// The guard may borrow. If it is asynchronous, this is up to its spawner: Tokio needs
     /// futures that own everything, because they can outlive the scope.
+    ///
+    /// The spawner of an async guard is handed a [`BoxedSpawn`] instead of the original
+    /// future, so it has to accept more than one task type, as
+    /// [`DefaultSpawner`](crate::task::DefaultSpawner) does. A closure only accepts a single
+    /// type and does not qualify.
     ///
     /// If the action is a type of your own, implement [`BoxedAction`] for it and use
     /// `guard.map(BoxAction::new)`, or turn it into a closure first:
@@ -176,8 +183,63 @@ pub trait BoxedTask: Future {
     fn spawn(self: BoxTask<Self>);
 }
 
-impl<Spawner: TaskSpawner<Self>, A, Task: Future> BoxedTask for Spawn<Spawner, A, Task> {
+#[derive(Default)]
+enum ActionState<A, Task> {
+    #[default]
+    Empty,
+    Armed(A),
+    Fired(Task),
+}
+
+/// The boxed form of [`Spawn`].
+pub struct BoxedSpawn<Spawner, A, Task> {
+    spawner: Option<Spawner>,
+    state: ActionState<A, Task>,
+}
+
+impl<Spawner, A, Task> BoxedSpawn<Spawner, A, Task> {
+    fn new(Spawn { spawner, action }: Spawn<Spawner, A>) -> Self {
+        Self {
+            spawner: Some(spawner),
+            state: ActionState::Armed(action),
+        }
+    }
+
+    /// Replaces the action with the task it produces, in the same box.
+    fn ignite<Context>(mut self: Box<Self>, context: Context) -> BoxTask<Self>
+    where
+        A: Action<Context, Output = Task>,
+    {
+        let ActionState::Armed(action) = take(&mut self.state) else {
+            unreachable!("action evaluated multiple times");
+        };
+        self.state = ActionState::Fired(action.fire(context));
+        Pin::from(self)
+    }
+}
+
+impl<Spawner, A, Task> Debug for BoxedSpawn<Spawner, A, Task> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BoxedSpawn").finish_non_exhaustive()
+    }
+}
+
+impl<Spawner, A, Task: Future> Future for BoxedSpawn<Spawner, A, Task> {
+    type Output = Task::Output;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Self::Output> {
+        // SAFETY: the future in `Fired` is structurally pinned. It is never moved out of
+        // `state`, only dropped in place.
+        match unsafe { &mut self.get_unchecked_mut().state } {
+            ActionState::Fired(task) => unsafe { Pin::new_unchecked(task) }.poll(cx),
+            _ => unreachable!("only a fired action is exposed as a task"),
+        }
+    }
+}
+
+impl<Spawner: TaskSpawner<Self>, A, Task: Future> BoxedTask for BoxedSpawn<Spawner, A, Task> {
     fn spawn(mut self: BoxTask<Self>) {
+        // SAFETY: this only takes out the spawner, which is not structurally pinned.
         unsafe { self.as_mut().get_unchecked_mut() }
             .spawner
             .take()
@@ -202,29 +264,28 @@ pub type BoxDetachableTask<'a, Output = ()> =
     DetachableTask<BoxedSpawner, dyn BoxedTask<Output = Output> + Send + 'a>;
 
 impl<'a, Context, Spawner, A, Task> BoxedAction<Context, BoxDetachableTask<'a, Task::Output>>
-    for Spawn<Spawner, A, Task>
+    for BoxedSpawn<Spawner, A, Task>
 where
     A: Action<Context, Output = Task>,
     Task: Future,
     Spawner: TaskSpawner<Self>,
     Self: Send + 'a,
 {
-    fn fire(mut self: Box<Self>, context: Context) -> BoxDetachableTask<'a, Task::Output> {
-        self.state = ActionState::Fired(self.ignite(context));
-        DetachableTask::assemble(BoxedSpawner, Pin::from(self))
+    fn fire(self: Box<Self>, context: Context) -> BoxDetachableTask<'a, Task::Output> {
+        DetachableTask::assemble(BoxedSpawner, self.ignite(context))
     }
 }
 
-impl<'a, Context, Spawner, A, Task> From<Spawn<Spawner, A, Task>>
+impl<'a, Context, Spawner, A, Task> From<Spawn<Spawner, A>>
     for BoxAction<'a, Context, BoxDetachableTask<'a, Task::Output>>
 where
     A: Action<Context, Output = Task> + Send + 'a,
     Task: Future + Send + 'a,
-    Spawner: TaskSpawner<Spawn<Spawner, A, Task>> + Send + 'a,
+    Spawner: TaskSpawner<BoxedSpawn<Spawner, A, Task>> + Send + 'a,
 {
     #[inline]
-    fn from(action: Spawn<Spawner, A, Task>) -> Self {
-        Self::new(action)
+    fn from(action: Spawn<Spawner, A>) -> Self {
+        Self::new(BoxedSpawn::new(action))
     }
 }
 
@@ -376,6 +437,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn async_guard_does_not_reserve_space_for_its_future() {
+        let guard = guard!([seed = 1u8] async move {
+            let buffer = [seed; 4096];
+            tokio::task::yield_now().await;
+            assert_eq!(buffer.len(), 4096);
+        });
+
+        assert!(size_of_val(&guard) < 256);
+        guard.trigger().await;
+    }
+
+    #[tokio::test]
     async fn async_boxed_drop() {
         let fired = Arc::new(AtomicUsize::new(0));
         {
@@ -438,6 +511,28 @@ mod tests {
             ContextGuard::with_spawner((), (), |()| async { name.len() }).boxed();
 
         assert_eq!(boxed.trigger().await, 2);
+    }
+
+    #[tokio::test]
+    async fn async_boxed_panic_drops_the_future_instead_of_detaching_it() {
+        struct CountDrop(Arc<AtomicUsize>);
+        impl Drop for CountDrop {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        let dropped = Arc::new(AtomicUsize::new(0));
+        let boxed = guard!([counter = CountDrop(dropped.clone())] async move {
+            tokio::task::yield_now().await;
+            let _counter = &counter;
+            panic!("panic during inline poll");
+        })
+        .boxed();
+
+        let result = tokio::spawn(async move { boxed.trigger().await }).await;
+        assert!(result.unwrap_err().is_panic());
+        assert_eq!(dropped.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

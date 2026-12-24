@@ -124,7 +124,7 @@ where
     }
 }
 
-impl<Context, Spawner: TaskSpawner<Task>, A, Task> ContextGuard<Context, Spawn<Spawner, A, Task>>
+impl<Context, Spawner: TaskSpawner<Task>, A, Task> ContextGuard<Context, Spawn<Spawner, A>>
 where
     A: Action<Context, Output = Task>,
 {
@@ -135,13 +135,7 @@ where
     /// unfinished task hands the future to `spawner`.
     #[inline]
     pub fn with_spawner(context: Context, spawner: Spawner, action: A) -> Self {
-        Self::assemble(
-            context,
-            Spawn {
-                spawner: Some(spawner),
-                state: action::ActionState::Armed(action),
-            },
-        )
+        Self::assemble(context, Spawn::new(spawner, action))
     }
 }
 
