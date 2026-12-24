@@ -247,16 +247,18 @@ the context; it still transfers ownership of captures into the guard.
 Options, when present, must appear in this order:
 
 ```text
-guarded!([mut] name => sync move export(...) [captures] body);
-guard!(sync move export(wrapped) [captures] body)
+guarded!([mut] name => move export(...) [captures] body);
+guard!(move export(wrapped) [captures] body)
 ```
 
 Every option before `body` is optional. The brackets around `mut` above denote
 optional syntax; `[captures]` is the literal capture list. `guard!` returns a value
 and only accepts `export(wrapped)` as an explicit export mode.
 
-Use `sync` to return a non-`()` value synchronously, or to resolve type inference
-when the body only contains a diverging expression such as `panic!` or `loop {}`.
+The body is sync if it evaluates to `()`, and async if it evaluates to a future, such
+as an `async { ... }` block. Write a `sync { ... }` block to return any other value
+synchronously, or to resolve type inference when the body only contains a diverging
+expression such as `panic!` or `loop {}`.
 See the [macro reference](https://docs.rs/guarden/latest/guarden/macro.guarded.html)
 for named bindings and more examples.
 

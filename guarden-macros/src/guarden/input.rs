@@ -1,6 +1,6 @@
 //! The parsed input of the macro, which the code is generated from.
 
-use proc_macro2::TokenStream;
+use proc_macro2::{TokenStream, TokenTree};
 use quote::quote;
 use syn::parse::{Parse, ParseStream};
 use syn::token::{Brace, Bracket};
@@ -16,6 +16,7 @@ pub(super) struct Input {
     pub(super) export: Export,
     pub(super) move_token: Option<Token![move]>,
     pub(super) captures: Vec<Capture>,
+    /// The body is a `sync` block.
     pub(super) sync_token: Option<kw::sync>,
     /// The body, as the block of a closure.
     pub(super) body: TokenStream,
@@ -27,8 +28,7 @@ impl Parse for Input {
         let krate = input.parse()?;
         let mode = input.parse()?;
 
-        let sync_token = input.parse()?;
-        let move_token = input.parse()?;
+        let move_token: Option<Token![move]> = input.parse()?;
 
         let export = if let Some(kw) = input.parse::<Option<kw::export>>()? {
             let export;
@@ -58,6 +58,14 @@ impl Parse for Input {
             Vec::new()
         };
 
+        let (sync_token, block_move) = keywords(input).unzip();
+        let move_token = move_token.or(block_move.flatten());
+        if sync_token.is_some() {
+            // Unlike `async`, rustc does not know this keyword, so leave only the block.
+            input.parse::<kw::sync>()?;
+            input.parse::<Option<Token![move]>>()?;
+        }
+
         let body = block(input)?;
 
         Ok(Self {
@@ -70,6 +78,19 @@ impl Parse for Input {
             body,
         })
     }
+}
+
+/// The keywords of a body that is a `sync` block, such as `sync move { ... }`.
+///
+/// Like `async`, `sync` only means something in front of a block. Anywhere else, it is a name
+/// that belongs to the user.
+///
+/// What is in the block is up to rustc, which may know syntax that syn does not.
+fn keywords(input: ParseStream<'_>) -> Option<(kw::sync, Option<Token![move]>)> {
+    let body = input.fork();
+    let keywords = (body.parse().ok()?, body.parse().ok()?);
+    let is_block = body.peek(Brace) && body.parse::<TokenTree>().is_ok() && body.is_empty();
+    is_block.then_some(keywords)
 }
 
 /// The rest of `input` as the block of a closure.

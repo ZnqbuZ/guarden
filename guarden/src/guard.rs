@@ -110,7 +110,7 @@ where
     ///
     /// Use this instead of [`new`](Self::new) to return a value from
     /// [`trigger`](Self::trigger), or if the closure always diverges and leaves the kind
-    /// of guard ambiguous. The macros do the same with the `sync` option.
+    /// of guard ambiguous. The macros do the same for a `sync` block.
     ///
     /// ```rust
     /// # use guarden::guard::ContextGuard;
@@ -168,7 +168,7 @@ impl<Context, A: Action<Context>> Drop for ContextGuard<Context, A> {
     ///     let _trigger_unwind = PanicOnDrop;
     ///     
     ///     // 2. Guard panics during unwind -> process abort
-    ///     let _g = guarden::guard!(sync [] { panic!("guard panic"); });
+    ///     let _g = guarden::guard!(sync { panic!("guard panic"); });
     ///     return;
     /// }
     ///

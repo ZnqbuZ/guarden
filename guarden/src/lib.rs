@@ -36,14 +36,14 @@
 //!
 //! ### Workaround
 //!
-//! For macros like `guard!` or `guarded!`, force the closure to resolve to `()`
-//! by explicitly setting the guard to `sync`:
+//! For macros like `guard!` or `guarded!`, turn the body into a `sync` block, the
+//! counterpart of an `async` block:
 //!
 //! ```rust,should_panic
 //! # use guarden::guarded;
 //! let val = "critical failure".to_string();
 //! guarded! {
-//!     sync [val] {
+//!     [val] sync {
 //!         panic!("{}", val);
 //!     }
 //! }
@@ -70,12 +70,12 @@ pub mod task;
 /// {
 ///     let v5 = "5".to_string();
 ///     guarded! {
-///         guard => sync move export(all) [
+///         guard => move export(all) [
 ///             v1,
 ///             mut v2,
 ///             v3 = "3".to_string(),
 ///             mut v4 = &mut v4
-///         ] {
+///         ] sync {
 ///             v2 += &v1;
 ///             *v4 += &v2;
 ///             *v4 += &v3;
@@ -98,7 +98,6 @@ pub mod task;
 /// > **Syntax Order:** The macro requires options to appear in the exact order shown below if they are used.
 ///
 /// * `[mut] guard =>` (**Optional**): The name of the variable to which the guard will be bound. Can be prefixed with `mut` to allow mutable access to the guard. If omitted, a default hidden variable is used, and the guard will be automatically triggered at the end of the current scope.
-/// * `sync` (**Optional**): Forces the guard to be evaluated synchronously. Essential for avoiding type inference deadlocks when using diverging expressions (like `panic!`) as the sole content of the closure.
 /// * `move` (**Optional**): Forces the underlying closure to take ownership of the captured variables.
 /// * `export(all)` | `export(wrapped)` (**Optional**): Controls which captured variables are re-exported (made accessible) to the surrounding scope after the macro invocation.
 ///   * `export(all)`: Re-exports all captured variables, including explicitly initialized ones (e.g., `a = a.clone()`). **Note: This may shadow existing local variables in the outer scope.**
@@ -116,7 +115,8 @@ pub mod task;
 ///   * `arg = expr` (Immutable initialization)
 ///   * `mut arg` (Mutable shorthand capture)
 ///   * `arg` (Immutable shorthand capture)
-/// * `{ ... }` or `expr` (**Required**): The body of the guard to be executed when triggered.
+/// * `{ ... }` or `expr` (**Required**): The body of the guard to be executed when triggered. The guard is async if the body evaluates to a `Future`, like an `async` block does.
+///   * `sync { ... }` or `sync move { ... }`: Forces the guard to be evaluated synchronously, whatever the block evaluates to. Essential for avoiding type inference deadlocks when using diverging expressions (like `panic!`) as the sole content of the closure.
 ///
 /// **Note:** For usage with `panic!` or `loop`, see the [module-level documentation](self)
 /// regarding type inference deadlocks.
@@ -323,14 +323,14 @@ macro_rules! guarded {
 ///         v4: &'s mut String,
 ///     }
 ///     let mut guard = guard! {
-///         sync move [
+///         move [
 ///             ctx = Ctx {
 ///                 v1,
 ///                 v2,
 ///                 v3: "3".to_string(),
 ///                 v4: &mut v4,
 ///             }
-///         ] {
+///         ] sync {
 ///             let Ctx { v1, mut v2, v3, v4 } = ctx;
 ///             v2 += &v1;
 ///             *v4 += &v2;
@@ -354,14 +354,14 @@ macro_rules! guarded {
 ///
 /// > **Syntax Order:** The macro requires options to appear in the exact order shown below if they are used.
 ///
-/// * `sync` (**Optional**): Forces the guard to be evaluated synchronously. Essential for avoiding type inference deadlocks when using diverging expressions (like `panic!`) as the sole content of the closure.
 /// * `move` (**Optional**): Forces the underlying closure to take ownership of the captured variables.
 /// * `[ ... captures ... ]` (**Optional**): A comma-separated list of context variables to capture and make available within the guard. Supports:
 ///   * `mut arg = expr` (Mutable initialization)
 ///   * `arg = expr` (Immutable initialization)
 ///   * `mut arg` (Mutable shorthand capture)
 ///   * `arg` (Immutable shorthand capture)
-/// * `{ ... }` or `expr` (**Required**): The body of the guard to be executed when triggered.
+/// * `{ ... }` or `expr` (**Required**): The body of the guard to be executed when triggered. The guard is async if the body evaluates to a `Future`, like an `async` block does.
+///   * `sync { ... }` or `sync move { ... }`: Forces the guard to be evaluated synchronously, whatever the block evaluates to. Essential for avoiding type inference deadlocks when using diverging expressions (like `panic!`) as the sole content of the closure.
 ///
 /// #### Block body + trailing comma inits + trigger()
 /// ```rust
@@ -393,7 +393,7 @@ macro_rules! guarded {
 /// # use std::sync::atomic::{AtomicUsize, Ordering};
 /// # use std::sync::Arc;
 /// let sink = Arc::new(AtomicUsize::new(0));
-/// let guard = guard!(sync [sink = sink.clone()] {
+/// let guard = guard!([sink = sink.clone()] sync {
 ///     loop {
 ///         sink.store(3, Ordering::SeqCst);
 ///         break;
@@ -556,7 +556,7 @@ mod tests {
     fn explicit_sync_can_return_value() {
         let mut executed = false;
         let ret = crate::guard! {
-            sync [executed = &mut executed] {
+            [executed = &mut executed] sync {
                 *executed = true;
                 42 // explicitly returning an integer
             }
@@ -568,7 +568,7 @@ mod tests {
 
     #[test]
     fn explicit_sync_infers_wrapped_capture_types() {
-        let mut guard = crate::guard!(sync export(wrapped) [mut text = String::from("a")] {
+        let mut guard = crate::guard!(export(wrapped) [mut text = String::from("a")] sync {
             text.push('c');
             text
         });
@@ -579,7 +579,7 @@ mod tests {
 
     #[test]
     fn temporaries_in_initializers_outlive_an_immediate_trigger() {
-        let len = crate::guard!(sync [items = &mut vec![1, 2]] {
+        let len = crate::guard!([items = &mut vec![1, 2]] sync {
             items.push(3);
             items.len()
         })
@@ -590,9 +590,9 @@ mod tests {
     #[test]
     #[deny(unused_braces)]
     fn single_expression_block_does_not_warn() {
-        assert_eq!(crate::guard!(sync [n = 1usize] { n + 1 }).trigger(), 2);
+        assert_eq!(crate::guard!([n = 1usize] sync { n + 1 }).trigger(), 2);
         assert_eq!(
-            crate::guard!(sync export(wrapped) [n = 1usize] { n + 1 }).trigger(),
+            crate::guard!(export(wrapped) [n = 1usize] sync { n + 1 }).trigger(),
             2
         );
     }
@@ -602,7 +602,7 @@ mod tests {
     fn forwarded_block_does_not_warn() {
         macro_rules! block {
             ($captures:tt $body:block) => {
-                crate::guard!(sync $captures $body)
+                crate::guard!($captures sync $body)
             };
         }
         macro_rules! expr {
@@ -618,7 +618,7 @@ mod tests {
     #[test]
     #[deny(unused_variables)]
     fn body_may_start_with_inner_attributes() {
-        let guard = crate::guard!(sync [n = 1usize] {
+        let guard = crate::guard!([n = 1usize] sync {
             #![allow(unused_variables)]
             let unused = 0;
             n + 1
@@ -635,6 +635,38 @@ mod tests {
                 calls.fetch_add(10, Ordering::SeqCst);
             }
         }
+        assert_eq!(calls.load(Ordering::SeqCst), 11);
+    }
+
+    #[test]
+    fn sync_move_blocks_own_their_variables() {
+        // The guards outlive `n`, so they must not borrow it.
+        let (block, closure) = {
+            let n = 1usize;
+            (
+                crate::guard!([m = 1usize] sync move { n + m }),
+                crate::guard!(move [m = 2usize] sync { n + m }),
+            )
+        };
+        assert_eq!(block.trigger(), 2);
+        assert_eq!(closure.trigger(), 3);
+    }
+
+    #[test]
+    fn names_of_options_are_not_reserved() {
+        let calls = AtomicUsize::new(0);
+        let count = |n: usize| {
+            calls.fetch_add(n, Ordering::SeqCst);
+        };
+        let sync = count;
+        macro_rules! sync {
+            ($n:expr) => {
+                sync($n)
+            };
+        }
+
+        crate::guard!(sync(1)).trigger();
+        crate::guard!(sync!(10)).trigger();
         assert_eq!(calls.load(Ordering::SeqCst), 11);
     }
 
@@ -665,7 +697,7 @@ mod tests {
         let inner = 5;
 
         crate::guarded! {
-            sync [guard, mut context, action = action * 2, state, inner] {
+            [guard, mut context, action = action * 2, state, inner] sync {
                 context += guard + action + state + inner;
                 // guard = 1, action = 6, state = 4, inner = 5. Sum = 16. Original context = 2. Total = 18.
                 assert_eq!(context, 18);

@@ -10,3 +10,6 @@ use input::Input;
 pub fn proc(input: TokenStream) -> Result<TokenStream> {
     Ok(parse2::<Input>(input)?.expand())
 }
+
+#[cfg(test)]
+mod tests;

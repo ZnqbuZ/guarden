@@ -186,7 +186,7 @@ mod tests {
     fn sync_boxed_drop() {
         let fired = Arc::new(AtomicUsize::new(0));
         {
-            let guard = guard!(sync [f = fired.clone()] {
+            let guard = guard!([f = fired.clone()] sync {
                 f.store(1, Ordering::SeqCst);
             });
             let _boxed = guard.boxed();
@@ -198,7 +198,7 @@ mod tests {
     #[test]
     fn sync_boxed_trigger() {
         let fired = Arc::new(AtomicUsize::new(0));
-        let guard = guard!(sync [f = fired.clone()] {
+        let guard = guard!([f = fired.clone()] sync {
             f.store(2, Ordering::SeqCst);
             42
         });
@@ -212,7 +212,7 @@ mod tests {
     #[test]
     fn sync_boxed_defuse() {
         let fired = Arc::new(AtomicUsize::new(0));
-        let guard = guard!(sync [f = fired.clone(), _val = 100usize] {
+        let guard = guard!([f = fired.clone(), _val = 100usize] sync {
             f.store(3, Ordering::SeqCst);
         });
         let boxed = guard.boxed();
@@ -224,7 +224,7 @@ mod tests {
 
     #[test]
     fn sync_boxed_deref_mut() {
-        let guard = guard!(sync [mut a = 5usize, b = 10usize] {
+        let guard = guard!([mut a = 5usize, b = 10usize] sync {
             assert_eq!(a, 100);
             assert_eq!(b, 10);
         });
