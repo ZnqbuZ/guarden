@@ -359,7 +359,8 @@ as with `panic = "abort"` or process exit.
 - [DetachableTask](https://docs.rs/guarden/latest/guarden/task/struct.DetachableTask.html):
   wrap an existing future, detach it explicitly, or reclaim the pinned future.
 - [Boxed guards](https://docs.rs/guarden/latest/guarden/guard/boxed/index.html):
-  erase action types to store guards in structs or collections.
+  erase action types to store guards in structs or collections, with `.boxed()` or, if
+  they are not `Send`, with `.boxed_local()`.
 - [TaskSpawner](https://docs.rs/guarden/latest/guarden/task/trait.TaskSpawner.html):
   integrate a custom executor.
 

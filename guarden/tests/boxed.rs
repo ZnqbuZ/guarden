@@ -107,6 +107,7 @@ fn boxing_does_not_change_what_sync_guards_do() {
         ]
     );
     assert_eq!(observe(|log| guard(log).boxed()), steps);
+    assert_eq!(observe(|log| guard(log).boxed_local()), steps);
 }
 
 #[test]
@@ -205,6 +206,7 @@ fn boxing_does_not_change_what_async_guards_do() {
         ]
     );
     assert_eq!(observe(|log| guard(log).boxed()), steps);
+    assert_eq!(observe(|log| guard(log).boxed_local()), steps);
 }
 
 #[test]

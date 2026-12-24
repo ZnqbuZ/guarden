@@ -24,6 +24,9 @@
 //! With `export(wrapped)`, the captures have a type without a name as well. Capture a struct
 //! of your own instead: `guard!([state = State { a, b }] { ... })` is a
 //! `BoxSyncGuard<'static, State>`, and you can access its fields as `guard.a` in the same way.
+//!
+//! Guards that are not `Send` need [`.boxed_local()`](ContextGuard::boxed_local). The names of
+//! their types start with `Local`, as in [`LocalBoxSyncGuard`].
 
 use crate::guard::ContextGuard;
 use crate::guard::action::{Action, Spawn};
@@ -47,6 +50,9 @@ where
     /// The guard may borrow. If it is asynchronous, this is up to its spawner: Tokio needs
     /// futures that own everything, because they can outlive the scope.
     ///
+    /// The closure has to be `Send`, and for asynchronous guards the future and the spawner as
+    /// well. If they are not, use [`boxed_local`](Self::boxed_local).
+    ///
     /// The spawner of an async guard is handed a [`BoxedSpawn`] instead of the original
     /// future, so it has to accept more than one task type, as
     /// [`DefaultSpawner`](crate::task::DefaultSpawner) does. A closure only accepts a single
@@ -59,6 +65,49 @@ where
     pub fn boxed<'a, Output>(self) -> BoxGuard<'a, Context, Output>
     where
         A: Into<BoxAction<'a, Context, Output>>,
+    {
+        self.map(Into::into)
+    }
+
+    /// Boxes the guard like [`boxed`](Self::boxed), but nothing in it has to be `Send`.
+    ///
+    /// Synchronous guards become a [`LocalBoxSyncGuard`] and asynchronous guards a
+    /// [`LocalBoxAsyncGuard`]. Neither these guards nor their tasks are `Send`.
+    ///
+    /// The spawner of an async guard has to accept more than one task type here as well. With
+    /// Tokio, use `TokioLocal` instead of `spawn_local`:
+    ///
+    /// ```rust
+    /// # #[cfg(feature = "tokio")]
+    /// # {
+    /// use guarden::guard;
+    /// use guarden::guard::boxed::LocalBoxAsyncGuard;
+    /// use guarden::task::tokio::TokioLocal;
+    /// # use std::{cell::Cell, rc::Rc};
+    /// # use tokio::task::{LocalSet, yield_now};
+    ///
+    /// struct Session {
+    ///     cleanup: LocalBoxAsyncGuard<'static, Rc<Cell<bool>>>,
+    /// }
+    ///
+    /// # tokio_test::block_on(LocalSet::new().run_until(async {
+    /// let closed = Rc::new(Cell::new(false));
+    /// let cleanup = guard!(spawner(TokioLocal) => [closed = closed.clone()] async move {
+    ///     closed.set(true);
+    /// });
+    ///
+    /// drop(Session {
+    ///     cleanup: cleanup.boxed_local(),
+    /// });
+    /// yield_now().await;
+    /// assert!(closed.get());
+    /// # }))
+    /// # }
+    /// ```
+    #[inline]
+    pub fn boxed_local<'a, Output>(self) -> LocalBoxGuard<'a, Context, Output>
+    where
+        A: Into<LocalBoxAction<'a, Context, Output>>,
     {
         self.map(Into::into)
     }
@@ -300,10 +349,95 @@ pub type BoxAsyncGuard<'a, Context = (), Output = ()> =
 
 // endregion
 
+// region Local
+
+/// Like [`BoxAction`], without having to be `Send`.
+pub struct LocalBoxAction<'a, Context, Output>(Box<dyn BoxedAction<Context, Output> + 'a>);
+
+impl<'a, Context, Output> LocalBoxAction<'a, Context, Output> {
+    /// Boxes a closure or another [`BoxedAction`].
+    #[inline]
+    pub fn new(action: impl BoxedAction<Context, Output> + 'a) -> Self {
+        Self(Box::new(action))
+    }
+}
+
+impl<Context, Output> Debug for LocalBoxAction<'_, Context, Output> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LocalBoxAction").finish_non_exhaustive()
+    }
+}
+
+impl<Context, Output> Action<Context> for LocalBoxAction<'_, Context, Output> {
+    type Output = Output;
+
+    #[inline]
+    fn fire(self, context: Context) -> Self::Output {
+        self.0.fire(context)
+    }
+}
+
+/// Like [`BoxGuard`], without having to be `Send`.
+///
+/// Use [`ContextGuard::boxed_local`] to obtain this type.
+pub type LocalBoxGuard<'a, Context = (), Output = ()> =
+    ContextGuard<Context, LocalBoxAction<'a, Context, Output>>;
+
+impl<'a, Context, F, Output> From<F> for LocalBoxAction<'a, Context, Output>
+where
+    F: FnOnce(Context) -> Output + 'a,
+{
+    #[inline]
+    fn from(action: F) -> Self {
+        Self::new(action)
+    }
+}
+
+/// Like [`BoxSyncGuard`], without having to be `Send`.
+pub type LocalBoxSyncGuard<'a, Context = (), Output = ()> = LocalBoxGuard<'a, Context, Output>;
+
+/// Like [`BoxDetachableTask`], without having to be `Send`.
+pub type LocalBoxDetachableTask<'a, Output = ()> =
+    DetachableTask<BoxedSpawner, dyn BoxedTask<Output = Output> + 'a>;
+
+impl<'a, Context, Spawner, A, Task> BoxedAction<Context, LocalBoxDetachableTask<'a, Task::Output>>
+    for BoxedSpawn<Spawner, A, Task>
+where
+    A: Action<Context, Output = Task>,
+    Task: Future,
+    Spawner: TaskSpawner<Self>,
+    Self: 'a,
+{
+    fn fire(self: Box<Self>, context: Context) -> LocalBoxDetachableTask<'a, Task::Output> {
+        DetachableTask::assemble(BoxedSpawner, self.ignite(context))
+    }
+}
+
+impl<'a, Context, Spawner, A, Task> From<Spawn<Spawner, A>>
+    for LocalBoxAction<'a, Context, LocalBoxDetachableTask<'a, Task::Output>>
+where
+    A: Action<Context, Output = Task> + 'a,
+    Task: Future + 'a,
+    Spawner: TaskSpawner<BoxedSpawn<Spawner, A, Task>> + 'a,
+{
+    #[inline]
+    fn from(action: Spawn<Spawner, A>) -> Self {
+        Self::new(BoxedSpawn::new(action))
+    }
+}
+
+/// Like [`BoxAsyncGuard`], without having to be `Send`.
+pub type LocalBoxAsyncGuard<'a, Context = (), Output = ()> =
+    LocalBoxGuard<'a, Context, LocalBoxDetachableTask<'a, Output>>;
+
+// endregion
+
 #[cfg(all(test, feature = "tokio"))]
 mod tests {
     use super::*;
     use crate::guard;
+    use crate::task::tokio::TokioLocal;
+    use alloc::rc::Rc;
     use alloc::string::String;
     use alloc::sync::Arc;
     use alloc::vec::Vec;
@@ -565,5 +699,73 @@ mod tests {
 
         boxed.trigger().await;
         assert_eq!(fired.load(Ordering::SeqCst), 999);
+    }
+
+    #[test]
+    fn sync_boxed_local_accepts_non_send_closure() {
+        let sum = Rc::new(Cell::new(0));
+        let guard = |n: usize| -> LocalBoxSyncGuard<'static, usize> {
+            let sum = sum.clone();
+            // `move` puts `sum` into the closure instead of the context.
+            guard!(move [n] { sum.set(sum.get() + n) }).boxed_local()
+        };
+
+        guard(1).trigger();
+        assert_eq!(sum.get(), 1);
+        drop(guard(2));
+        assert_eq!(sum.get(), 3);
+        assert_eq!(guard(4).defuse(), 4);
+        assert_eq!(sum.get(), 3);
+    }
+
+    #[test]
+    fn sync_boxed_local_can_borrow() {
+        let sum = Cell::new(0);
+        let guard: LocalBoxSyncGuard<'_> = guard!({ sum.set(42) }).boxed_local();
+
+        assert_eq!(sum.get(), 0);
+        drop(guard);
+        assert_eq!(sum.get(), 42);
+    }
+
+    #[tokio::test]
+    async fn async_boxed_local_accepts_non_send_future() {
+        let sum = Rc::new(Cell::new(0));
+        let guard = |n: usize| -> LocalBoxAsyncGuard<'static, (Rc<Cell<usize>>, usize), usize> {
+            guard!(spawner(TokioLocal) => [sum = sum.clone(), n] async move {
+                tokio::task::yield_now().await;
+                sum.set(sum.get() + n);
+                sum.get()
+            })
+            .boxed_local()
+        };
+
+        let local = tokio::task::LocalSet::new();
+        let test = async {
+            assert_eq!(guard(1).trigger().await, 1);
+
+            // Neither of these futures has finished, so both move to the `LocalSet`.
+            drop(guard(2));
+            let mut task = tokio_test::task::spawn(guard(4).trigger());
+            tokio_test::assert_pending!(task.poll());
+            drop(task);
+            assert_eq!(sum.get(), 1);
+        };
+        local.run_until(test).await;
+
+        // Completes once all tasks of the `LocalSet` have.
+        local.await;
+        assert_eq!(sum.get(), 7);
+    }
+
+    #[tokio::test]
+    async fn async_boxed_local_can_borrow_if_its_spawner_allows_it() {
+        let sum = Cell::new(0);
+        let guard: LocalBoxAsyncGuard<'_> =
+            guard!(spawner(()) => async { sum.set(42) }).boxed_local();
+
+        assert_eq!(sum.get(), 0);
+        guard.trigger().await;
+        assert_eq!(sum.get(), 42);
     }
 }
