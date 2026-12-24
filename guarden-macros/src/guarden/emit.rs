@@ -1,7 +1,7 @@
 //! The code that the input expands to: an expression, or a statement that also exports captures.
 
-use proc_macro2::TokenStream;
-use quote::{format_ident, quote};
+use proc_macro2::{Span, TokenStream};
+use quote::{format_ident, quote, quote_spanned};
 use syn::{Index, Token};
 
 use super::args::{Capture, Export, Mode};
@@ -107,7 +107,10 @@ impl Input {
     fn call(&self, context: TokenStream, pattern: TokenStream) -> TokenStream {
         let (krate, move_token, body) = (&self.krate, &self.move_token, &self.body);
         let guard = quote!(#krate::guard::ContextGuard);
-        let closure = quote!(#move_token |#pattern| #body);
+        // rustc points at the start of the closure, and suggests to add `move` there if the guard
+        // outlives what its body borrows. So put it where the macro accepts `move`.
+        let span = Span::mixed_site().located_at(self.span);
+        let closure = quote_spanned!(span=> #move_token |#pattern| #body);
         if self.sync_token.is_some() {
             quote!(#guard::sync(#context, #closure))
         } else if self.spawner.is_some() {

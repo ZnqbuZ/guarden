@@ -1,4 +1,5 @@
 use super::*;
+use proc_macro2::{Span, TokenTree};
 use quote::quote;
 
 /// Whether `body` makes a sync guard, and whether its closure is a `move` closure.
@@ -59,4 +60,38 @@ fn sync_blocks_reject_a_spawner() {
         error(quote!(spawner(drop) => [n] sync { n + 1 })),
         "`sync` cannot be combined with `spawner(...)`: sync guards never spawn"
     );
+}
+
+/// Where the first closure in `tokens` starts.
+fn closure(tokens: TokenStream) -> Option<Span> {
+    tokens.into_iter().find_map(|tree| match tree {
+        TokenTree::Group(group) => closure(group.stream()),
+        TokenTree::Punct(punct) if punct.as_char() == '|' => Some(punct.span()),
+        _ => None,
+    })
+}
+
+#[test]
+fn the_closure_starts_where_the_user_can_write_move() {
+    for input in [
+        "[n] { n; }",
+        "[n] sync { n }",
+        "[n] async { n }",
+        "[n] drop(n)",
+        "{ n; }",
+        "sync { n }",
+        "async { n }",
+        "drop(n)",
+        "export(wrapped) => [n] { n; }",
+        "spawner(drop) => [n] async { n }",
+    ] {
+        let mut input = format!("@guarden expr; {input}");
+        let output = proc(input.parse().unwrap()).unwrap();
+        let start = closure(output).expect("a guard has a closure").start();
+
+        // This is what rustc suggests.
+        input.insert_str(start.column, "move ");
+        let input: Input = syn::parse_str(&input).expect("the macro must accept `move` here");
+        assert!(input.move_token.is_some());
+    }
 }

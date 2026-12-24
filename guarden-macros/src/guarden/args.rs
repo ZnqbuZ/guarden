@@ -83,7 +83,7 @@ pub(super) enum Source {
     /// `&x` or `&mut x`
     Borrow(Token![&]),
     /// `x = expr` or `mut x = expr`
-    Init(Expr),
+    Init(Box<Expr>),
 }
 
 pub(super) struct Capture {

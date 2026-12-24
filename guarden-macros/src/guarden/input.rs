@@ -1,6 +1,6 @@
 //! The parsed input of the macro, which the code is generated from.
 
-use proc_macro2::{TokenStream, TokenTree};
+use proc_macro2::{Span, TokenStream, TokenTree};
 use quote::quote;
 use syn::parse::{Parse, ParseStream};
 use syn::token::{Brace, Bracket, Paren};
@@ -16,6 +16,8 @@ pub(super) struct Input {
     pub(super) export: Export,
     pub(super) spawner: Option<Expr>,
     pub(super) move_token: Option<Token![move]>,
+    /// Where the captures start, or the body if there are none.
+    pub(super) span: Span,
     pub(super) captures: Vec<Capture>,
     /// The body is a `sync` block.
     pub(super) sync_token: Option<kw::sync>,
@@ -58,6 +60,15 @@ impl Parse for Input {
 
         let move_token: Option<Token![move]> = input.parse()?;
 
+        let mut span = input.span();
+        // HACK: only here because of a bug in rustc. To find the place for `move`, its
+        // `report_escaping_closure_capture` checks whether the text at this span starts with
+        // `async`, `gen`, or `static`, but not whether the word ends there. So it would suggest
+        // `guard!(gen moveerate(&x))` for `guard!(generate(&x))`. The empty span in front of a name
+        // has no text. (In unit tests, there is no rustc that could make one.)
+        if input.peek(Ident) && proc_macro::is_available() {
+            span = span.unwrap().start().into();
+        }
         let captures = if input.peek(Bracket) {
             let captures;
             bracketed!(captures in input);
@@ -91,6 +102,7 @@ impl Parse for Input {
             export: export.unwrap_or(Export::Default),
             spawner,
             move_token,
+            span,
             captures,
             sync_token,
             body,
