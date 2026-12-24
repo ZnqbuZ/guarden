@@ -134,11 +134,11 @@ impl<Spawner: TaskSpawner<Self>, A, Task: Future> BoxedTask for Spawn<Spawner, A
 #[derive(Debug, Default, Clone, Copy)]
 pub struct BoxedSpawner;
 
-impl<Output> TaskSpawner<dyn BoxedTask<Output = Output>> for BoxedSpawner {
+impl<Task: ?Sized + BoxedTask> TaskSpawner<Task> for BoxedSpawner {
     type Output = ();
 
     #[inline]
-    fn spawn(self, task: BoxTask<dyn BoxedTask<Output = Output>>) -> Self::Output {
+    fn spawn(self, task: BoxTask<Task>) -> Self::Output {
         task.spawn()
     }
 }
@@ -148,8 +148,9 @@ where
     A: Action<Context, Output = Task> + 'static,
     Task: Future + 'static,
     Spawner: TaskSpawner<Self> + 'static,
+    Self: Send,
 {
-    type Output = DetachableTask<BoxedSpawner, dyn BoxedTask<Output = Task::Output>>;
+    type Output = DetachableTask<BoxedSpawner, dyn BoxedTask<Output = Task::Output> + Send>;
 
     fn fire(mut self: Box<Self>, context: Context) -> Self::Output {
         self.state = ActionState::Fired(self.ignite(context));
@@ -164,7 +165,7 @@ where
 /// future when fired. Use [`ContextGuard::boxed`] on an async guard to obtain
 /// this type.
 pub type BoxAsyncGuard<Context, Output = ()> =
-    BoxContextGuard<Context, DetachableTask<BoxedSpawner, dyn BoxedTask<Output = Output>>>;
+    BoxContextGuard<Context, DetachableTask<BoxedSpawner, dyn BoxedTask<Output = Output> + Send>>;
 
 // endregion
 
@@ -256,6 +257,15 @@ mod tests {
         let result = boxed.trigger().await; // boxed.trigger() returns a DetachableTask, which implements Future
         assert_eq!(fired.load(Ordering::SeqCst), 2);
         assert_eq!(result, 42);
+    }
+
+    #[tokio::test]
+    async fn async_boxed_trigger_inside_spawned_task() {
+        let boxed = guard!([n = 41usize] async move { n + 1 }).boxed();
+
+        // `tokio::spawn` only accepts this if the triggered task is `Send`.
+        let result = tokio::spawn(async move { boxed.trigger().await }).await;
+        assert_eq!(result.unwrap(), 42);
     }
 
     #[tokio::test]
