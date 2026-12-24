@@ -50,6 +50,8 @@
 //! ```
 
 #![cfg_attr(not(feature = "tokio"), no_std)]
+// The default spawner is `()` without Tokio.
+#![cfg_attr(not(feature = "tokio"), allow(clippy::unit_arg))]
 
 extern crate alloc;
 extern crate self as guarden;
