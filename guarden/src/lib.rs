@@ -128,7 +128,7 @@ pub mod task;
 ///   * `mut arg` (Mutable shorthand capture)
 ///   * `arg` (Immutable shorthand capture)
 ///   * `&mut arg` or `&arg` (Shorthand capture by reference)
-/// * `{ ... }` or `expr` (**Required**): The body of the guard to be executed when triggered. The guard is async if the body evaluates to a `Future`, like an `async` block does.
+/// * `{ ... }` or `expr` (**Required**): The body of the guard to be executed when triggered. The guard is async if the body evaluates to a `Future`, like an `async` block does, or to anything else that implements `IntoFuture`.
 ///   * `sync { ... }` or `sync move { ... }`: Forces the guard to be evaluated synchronously, whatever the block evaluates to. Essential for avoiding type inference deadlocks when using diverging expressions (like `panic!`) as the sole content of the closure.
 ///
 /// **Note:** For usage with `panic!` or `loop`, see the [module-level documentation](self)
@@ -413,7 +413,7 @@ macro_rules! guarded {
 ///   * `mut arg` (Mutable shorthand capture)
 ///   * `arg` (Immutable shorthand capture)
 ///   * `&mut arg` or `&arg` (Shorthand capture by reference)
-/// * `{ ... }` or `expr` (**Required**): The body of the guard to be executed when triggered. The guard is async if the body evaluates to a `Future`, like an `async` block does.
+/// * `{ ... }` or `expr` (**Required**): The body of the guard to be executed when triggered. The guard is async if the body evaluates to a `Future`, like an `async` block does, or to anything else that implements `IntoFuture`.
 ///   * `sync { ... }` or `sync move { ... }`: Forces the guard to be evaluated synchronously, whatever the block evaluates to. Essential for avoiding type inference deadlocks when using diverging expressions (like `panic!`) as the sole content of the closure.
 ///
 /// #### Block body + trailing comma inits + trigger()

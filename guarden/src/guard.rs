@@ -33,10 +33,11 @@ impl<Context, A: Action<Context>> ContextGuard<Context, A> {
     ///
     /// The compiler will automatically infer whether the guard is synchronous or
     /// asynchronous based on the closure's return type. If the closure returns
-    /// `()`, it will be a synchronous guard. If it returns a `Future`, it will
-    /// be an asynchronous guard using the `DefaultSpawner`, which hands a detached
-    /// task to Tokio. Use [`with_spawner`](Self::with_spawner) to choose a different
-    /// policy, or if the `tokio` feature is off, which leaves no default.
+    /// `()`, it will be a synchronous guard. If it returns a `Future`, or anything
+    /// else that implements [`IntoFuture`], it will be an asynchronous guard using
+    /// the `DefaultSpawner`, which hands a detached task to Tokio. Use
+    /// [`with_spawner`](Self::with_spawner) to choose a different policy, or if the
+    /// `tokio` feature is off, which leaves no default.
     ///
     /// **Note on generics:** The seemingly unused `_Output` generic parameter and the
     /// `F: FnOnce(Context) -> _Output` trait bound are intentionally included.
@@ -131,8 +132,8 @@ where
 impl<Context, Spawner, F, Task> ContextGuard<Context, Spawn<Spawner, F>>
 where
     F: FnOnce(Context) -> Task,
-    Task: Future,
-    Spawner: TaskSpawner<BoxTask<Task>>,
+    Task: IntoFuture,
+    Spawner: TaskSpawner<BoxTask<Task::IntoFuture>>,
 {
     /// Creates an async guard with a custom task spawner.
     ///
@@ -140,8 +141,7 @@ where
     /// [`trigger`](Self::trigger) polls it inline; dropping the guard or its
     /// unfinished task hands the future to `spawner`.
     ///
-    /// The action has to be a closure that returns a future. [`Spawn::new`] accepts any
-    /// [`Action`].
+    /// The action has to be a closure. [`Spawn::new`] accepts any [`Action`].
     #[inline]
     pub fn with_spawner(context: Context, spawner: Spawner, f: F) -> Self {
         Self::assemble(context, Spawn::new(spawner, f))

@@ -260,12 +260,12 @@ impl<Spawner, A, Task> BoxedSpawn<Spawner, A, Task> {
     /// Replaces the action with the task it produces, in the same box.
     fn ignite<Context>(mut self: Box<Self>, context: Context) -> BoxTask<Self>
     where
-        A: Action<Context, Output = Task>,
+        A: Action<Context, Output: IntoFuture<IntoFuture = Task>>,
     {
         let ActionState::Armed(action) = take(&mut self.state) else {
             unreachable!("action evaluated multiple times");
         };
-        self.state = ActionState::Fired(action.fire(context));
+        self.state = ActionState::Fired(action.fire(context).into_future());
         Pin::from(self)
     }
 }
@@ -321,7 +321,7 @@ pub type BoxDetachableTask<'a, Output = ()> =
 impl<'a, Context, Spawner, A, Task> BoxedAction<Context, BoxDetachableTask<'a, Task::Output>>
     for BoxedSpawn<Spawner, A, Task>
 where
-    A: Action<Context, Output = Task>,
+    A: Action<Context, Output: IntoFuture<IntoFuture = Task>>,
     Task: Future,
     Spawner: TaskSpawner<BoxTask<Self>>,
     Self: Send + 'a,
@@ -332,11 +332,11 @@ where
 }
 
 impl<'a, Context, Spawner, A, Task> From<Spawn<Spawner, A>>
-    for BoxAction<'a, Context, BoxDetachableTask<'a, Task::Output>>
+    for BoxAction<'a, Context, BoxDetachableTask<'a, <Task::IntoFuture as Future>::Output>>
 where
     A: Action<Context, Output = Task> + Send + 'a,
-    Task: Future + Send + 'a,
-    Spawner: TaskSpawner<BoxTask<BoxedSpawn<Spawner, A, Task>>> + Send + 'a,
+    Task: IntoFuture<IntoFuture: Send + 'a>,
+    Spawner: TaskSpawner<BoxTask<BoxedSpawn<Spawner, A, Task::IntoFuture>>> + Send + 'a,
 {
     #[inline]
     fn from(action: Spawn<Spawner, A>) -> Self {
@@ -421,7 +421,7 @@ pub type LocalBoxDetachableTask<'a, Output = ()> =
 impl<'a, Context, Spawner, A, Task> BoxedAction<Context, LocalBoxDetachableTask<'a, Task::Output>>
     for BoxedSpawn<Spawner, A, Task>
 where
-    A: Action<Context, Output = Task>,
+    A: Action<Context, Output: IntoFuture<IntoFuture = Task>>,
     Task: Future,
     Spawner: TaskSpawner<BoxTask<Self>>,
     Self: 'a,
@@ -432,11 +432,15 @@ where
 }
 
 impl<'a, Context, Spawner, A, Task> From<Spawn<Spawner, A>>
-    for LocalBoxAction<'a, Context, LocalBoxDetachableTask<'a, Task::Output>>
+    for LocalBoxAction<
+        'a,
+        Context,
+        LocalBoxDetachableTask<'a, <Task::IntoFuture as Future>::Output>,
+    >
 where
     A: Action<Context, Output = Task> + 'a,
-    Task: Future + 'a,
-    Spawner: TaskSpawner<BoxTask<BoxedSpawn<Spawner, A, Task>>> + 'a,
+    Task: IntoFuture<IntoFuture: 'a>,
+    Spawner: TaskSpawner<BoxTask<BoxedSpawn<Spawner, A, Task::IntoFuture>>> + 'a,
 {
     #[inline]
     fn from(action: Spawn<Spawner, A>) -> Self {

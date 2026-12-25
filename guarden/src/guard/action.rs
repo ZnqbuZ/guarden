@@ -60,8 +60,8 @@ impl<T> Exclusive<T> {
 /// The action of an async guard: it fires another action, puts the resulting future on the heap,
 /// and wraps it in a [`DetachableTask`] with a spawner.
 ///
-/// To hand something else to the spawner, or a future that is not in a [`BoxTask`], use
-/// [`Detach`].
+/// The result can be anything that implements [`IntoFuture`]. To hand something else to the
+/// spawner, or a future that is not in a [`BoxTask`], use [`Detach`].
 pub struct Spawn<Spawner, A> {
     pub(crate) spawner: Spawner,
     pub(crate) action: A,
@@ -114,15 +114,16 @@ impl<Spawner, A> Debug for Spawn<Spawner, A> {
     }
 }
 
-impl<Context, Spawner: TaskSpawner<BoxTask<Task>>, A, Task> Action<Context> for Spawn<Spawner, A>
+impl<Context, Spawner, A, Task: IntoFuture> Action<Context> for Spawn<Spawner, A>
 where
     A: Action<Context, Output = Task>,
+    Spawner: TaskSpawner<BoxTask<Task::IntoFuture>>,
 {
-    type Output = DetachableTask<Spawner, BoxTask<Task>>;
+    type Output = DetachableTask<Spawner, BoxTask<Task::IntoFuture>>;
 
     #[inline]
     fn fire(self, context: Context) -> Self::Output {
-        DetachableTask::new(self.spawner, self.action.fire(context))
+        DetachableTask::new(self.spawner, self.action.fire(context).into_future())
     }
 }
 
@@ -196,7 +197,7 @@ where
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "cannot infer whether this guard is sync or async",
-    label = "the body must evaluate to `()` or to a `Future`",
+    label = "the body must evaluate to `()`, or to a `Future` or something else to `.await`",
     note = "to discard the value of the body, end it with `;`",
     note = "to return the value from `trigger()`, or if the body never returns, use a `sync` block or `ContextGuard::sync`"
 )]
@@ -224,12 +225,12 @@ where
     }
 }
 
-// Inferred async: wraps in Spawn with DefaultSpawner, closure returns Future
+// Inferred async: wraps in Spawn with DefaultSpawner, closure returns something to await
 #[cfg(feature = "tokio")]
-impl<Context, F, Task: Future> Infer<mode::Async, Context> for F
+impl<Context, F, Task: IntoFuture> Infer<mode::Async, Context> for F
 where
     F: FnOnce(Context) -> Task,
-    DefaultSpawner: TaskSpawner<BoxTask<Task>>,
+    DefaultSpawner: TaskSpawner<BoxTask<Task::IntoFuture>>,
 {
     type Action = Spawn<DefaultSpawner, F>;
 

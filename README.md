@@ -334,9 +334,10 @@ well. The brackets around `mut` above denote optional syntax; `[captures]` is th
 literal capture list. `guard!` returns a value, so it takes no name and exports nothing.
 
 The body is sync if it evaluates to `()`, and async if it evaluates to a future, such
-as an `async { ... }` block. Write a `sync { ... }` block to return any other value
-synchronously, or to resolve type inference when the body only contains a diverging
-expression such as `panic!` or `loop {}`.
+as an `async { ... }` block, or to anything else that you can `.await`. Write a
+`sync { ... }` block to return any other value synchronously, or to resolve type
+inference when the body only contains a diverging expression such as `panic!` or
+`loop {}`.
 See the [macro reference](https://docs.rs/guarden/latest/guarden/macro.guarded.html)
 for named bindings and more examples.
 

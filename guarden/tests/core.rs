@@ -74,6 +74,40 @@ fn custom_actions_work_with_a_custom_spawner() {
     assert_eq!(poll_once(task.as_mut()), Poll::Ready(2));
 }
 
+/// Not a future, but something to `.await`, like the requests of many HTTP clients.
+struct Request(usize);
+
+impl IntoFuture for Request {
+    type Output = usize;
+    type IntoFuture = Ready<usize>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        ready(self.0)
+    }
+}
+
+#[test]
+fn bodies_can_evaluate_to_anything_to_await() {
+    let mut queued = None;
+    drop(guarden::guard!(
+        spawner(|task: BoxTask<Ready<usize>>| queued = Some(task)) => [n = 41] Request(n + 1)
+    ));
+    let mut task = queued.expect("spawner must receive the future on drop");
+    assert_eq!(poll_once(task.as_mut()), Poll::Ready(42));
+
+    let boxed = guarden::guard!(spawner(()) => [n = 41] Request(n + 1)).boxed();
+    assert_eq!(poll_once(Pin::new(&mut boxed.trigger())), Poll::Ready(42));
+
+    let mut task = ContextGuard::assemble(42, Spawn::new((), Request)).trigger();
+    assert_eq!(poll_once(Pin::new(&mut task)), Poll::Ready(42));
+
+    #[cfg(feature = "tokio")]
+    {
+        let mut task = guarden::guard!([n = 41] Request(n + 1)).trigger();
+        assert_eq!(poll_once(Pin::new(&mut task)), Poll::Ready(42));
+    }
+}
+
 #[test]
 fn spawners_can_take_tasks_that_are_not_futures() {
     struct Job(u32);
