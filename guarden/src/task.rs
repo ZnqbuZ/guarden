@@ -173,7 +173,33 @@ pub mod tokio {
     use tokio::runtime::Handle;
     use tokio::task::spawn_local;
 
-    /// Tokio-backed spawner that spawns detached tasks onto a Tokio runtime.
+    /// Spawns detached tasks onto the runtime of the handle, whatever the current one is.
+    ///
+    /// ```rust
+    /// use guarden::guard;
+    /// # use tokio::sync::oneshot;
+    ///
+    /// let runtime = tokio::runtime::Runtime::new().unwrap();
+    /// let handle = runtime.handle().clone();
+    /// let (tx, rx) = oneshot::channel();
+    ///
+    /// // This code runs outside of the runtime.
+    /// drop(guard!(spawner(handle) => [tx] async move { tx.send("closed") }));
+    /// assert_eq!(rx.blocking_recv(), Ok("closed"));
+    /// ```
+    impl<Task> TaskSpawner<Task> for Handle
+    where
+        Task: ?Sized + Future + Send + 'static,
+        <Task as Future>::Output: Send + 'static,
+    {
+        #[inline]
+        fn accept(self, task: BoxTask<Task>) {
+            self.spawn(task);
+        }
+    }
+
+    /// Tokio-backed spawner that spawns detached tasks onto the current Tokio runtime. For any
+    /// other runtime, use its [`Handle`] as the spawner.
     ///
     /// If a handle was captured when the spawner was constructed, that handle is used.
     /// Otherwise, it falls back to resolving [`Handle::current`] at detachment time.
@@ -200,7 +226,9 @@ pub mod tokio {
     {
         #[inline]
         fn accept(self, task: BoxTask<Task>) {
-            self.handle.unwrap_or_else(|| Handle::current()).spawn(task);
+            self.handle
+                .unwrap_or_else(|| Handle::current())
+                .accept(task);
         }
     }
 
@@ -341,6 +369,32 @@ mod tests {
             value_rx.await
         });
         assert_eq!(value, Ok(42));
+    }
+
+    #[test]
+    fn tokio_handles_spawn_on_their_own_runtime() {
+        // It must not hide `Handle::spawn` below.
+        #[allow(unused_imports)]
+        use crate::task::TaskSpawner;
+        use tokio::runtime::{Builder, Handle};
+
+        let other = Builder::new_multi_thread()
+            .worker_threads(1)
+            .build()
+            .unwrap();
+        let handle = other.handle().clone();
+        let (id_tx, id_rx) = oneshot::channel();
+        let guard = crate::guard!(spawner(handle.clone()) => [id_tx] async move {
+            id_tx.send(Handle::current().id())
+        })
+        .boxed();
+
+        let ids = tokio_test::block_on(async {
+            drop(guard);
+            let id = handle.spawn(async { Handle::current().id() });
+            (id_rx.await.unwrap(), id.await.unwrap())
+        });
+        assert_eq!(ids, (other.handle().id(), other.handle().id()));
     }
 
     #[tokio::test]

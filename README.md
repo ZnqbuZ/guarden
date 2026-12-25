@@ -292,6 +292,8 @@ async fn main() {
 for guards that get boxed, which hand another type of task to the spawner than plain
 ones: a closure only accepts a single type.
 
+To use a Tokio runtime other than the current one, give its `Handle` as the spawner.
+
 Explicit spawners do not impose Tokio's `Send + 'static` bounds; your spawner
 determines those requirements.
 
