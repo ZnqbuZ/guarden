@@ -33,7 +33,7 @@ impl<Spawner: TaskSpawner<Task>, Task: ?Sized> Action<DetachableTaskContext<Spaw
     #[inline]
     fn fire(self, context: DetachableTaskContext<Spawner, Task>) {
         if let Some(task) = context.task {
-            context.spawner.spawn(task);
+            context.spawner.accept(task);
         }
     }
 }
@@ -145,7 +145,7 @@ impl<Spawner: TaskSpawner<Task>, Task: ?Sized> DetachableTask<Spawner, Task> {
 /// has to be detached first, as in `|task| smol::spawn(task).detach()`.
 pub trait TaskSpawner<Task: ?Sized> {
     /// Consumes `self` and handles `task` according to the spawner's policy.
-    fn spawn(self, task: BoxTask<Task>);
+    fn accept(self, task: BoxTask<Task>);
 }
 
 impl<F, Output, Task: ?Sized> TaskSpawner<Task> for F
@@ -153,7 +153,7 @@ where
     F: FnOnce(BoxTask<Task>) -> Output,
 {
     #[inline]
-    fn spawn(self, task: BoxTask<Task>) {
+    fn accept(self, task: BoxTask<Task>) {
         self(task);
     }
 }
@@ -161,7 +161,7 @@ where
 /// Drops the pinned task, without polling or scheduling it.
 impl<Task: ?Sized> TaskSpawner<Task> for () {
     #[inline]
-    fn spawn(self, task: BoxTask<Task>) {
+    fn accept(self, task: BoxTask<Task>) {
         drop(task);
     }
 }
@@ -177,7 +177,7 @@ pub mod tokio {
     ///
     /// If a handle was captured when the spawner was constructed, that handle is used.
     /// Otherwise, it falls back to resolving [`Handle::current`] at detachment time.
-    /// Calling detach/spawn outside a Tokio runtime will panic only if no handle
+    /// Detaching a task outside a Tokio runtime will panic only if no handle
     /// was captured and the current thread has no active Tokio runtime.
     #[derive(Debug, Clone)]
     pub struct TokioHandle {
@@ -199,7 +199,7 @@ pub mod tokio {
         <Task as Future>::Output: Send + 'static,
     {
         #[inline]
-        fn spawn(self, task: BoxTask<Task>) {
+        fn accept(self, task: BoxTask<Task>) {
             self.handle.unwrap_or_else(|| Handle::current()).spawn(task);
         }
     }
@@ -221,7 +221,7 @@ pub mod tokio {
         <Task as Future>::Output: 'static,
     {
         #[inline]
-        fn spawn(self, task: BoxTask<Task>) {
+        fn accept(self, task: BoxTask<Task>) {
             spawn_local(task);
         }
     }
@@ -559,7 +559,7 @@ mod tests {
         #[derive(Clone)]
         struct MockSpawner(Arc<AtomicUsize>);
         impl<T> crate::task::TaskSpawner<T> for MockSpawner {
-            fn spawn(self, _task: crate::task::BoxTask<T>) {
+            fn accept(self, _task: crate::task::BoxTask<T>) {
                 self.0.fetch_add(1, Ordering::SeqCst);
             }
         }

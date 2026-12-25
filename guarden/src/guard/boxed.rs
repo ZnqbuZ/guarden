@@ -296,7 +296,7 @@ impl<Spawner: TaskSpawner<Self>, A, Task: Future> BoxedTask for BoxedSpawn<Spawn
             .spawner
             .take()
             .expect("task spawned multiple times")
-            .spawn(self);
+            .accept(self);
     }
 }
 
@@ -306,7 +306,7 @@ pub struct BoxedSpawner;
 
 impl<Task: ?Sized + BoxedTask> TaskSpawner<Task> for BoxedSpawner {
     #[inline]
-    fn spawn(self, task: BoxTask<Task>) {
+    fn accept(self, task: BoxTask<Task>) {
         task.spawn()
     }
 }

@@ -121,7 +121,7 @@ fn boxing_does_not_change_what_async_guards_do() {
     struct Finish(Log);
 
     impl<Task: ?Sized + Future<Output = usize>> TaskSpawner<Task> for Finish {
-        fn spawn(self, mut task: BoxTask<Task>) {
+        fn accept(self, mut task: BoxTask<Task>) {
             self.0.add("spawned");
             while poll_once(task.as_mut()).is_pending() {}
         }
