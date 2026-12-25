@@ -15,7 +15,8 @@
 //!
 //! Boxing does not change what the guard does: [`trigger`](ContextGuard::trigger) still
 //! returns the result of a sync body, and a task for an async one. Code that takes either
-//! kind can use [`BoxGuard`], whose last parameter is what `trigger` returns.
+//! kind can use [`BoxGuard`], whose last parameter is what `trigger` returns. The spawner of an
+//! async guard is handed the same task as before, a [`BoxTask`].
 //!
 //! The captures in brackets are part of the type because the guard gives access to them. If
 //! you do not need that, leave out the brackets and let the body take its variables with
@@ -29,12 +30,16 @@
 //! their types start with `Local`, as in [`LocalBoxSyncGuard`].
 
 use crate::guard::ContextGuard;
-use crate::guard::action::{Action, Exclusive, Spawn};
+use crate::guard::action::{Action, Detach, Exclusive, Spawn};
+use crate::memory;
+use crate::task::pinned::{Even, Pinned};
 use crate::task::{BoxTask, DetachableTask, TaskSpawner};
 use alloc::boxed::Box;
 use core::fmt::{self, Debug};
-use core::mem::take;
+use core::marker::PhantomData;
+use core::mem::{ManuallyDrop, MaybeUninit, offset_of};
 use core::pin::Pin;
+use core::ptr;
 use core::task::{Context as TaskContext, Poll};
 
 impl<Context, A> ContextGuard<Context, A>
@@ -53,10 +58,6 @@ where
     ///
     /// The closure has to be `Send`, and for asynchronous guards the future and the spawner as
     /// well. If they are not, use [`boxed_local`](Self::boxed_local).
-    ///
-    /// The spawner of an async guard is handed a [`BoxedSpawn`] instead of the original
-    /// future, so it has to accept more than one task type, as all spawners in
-    /// [`task`](crate::task) do. A closure only accepts a single type and does not qualify.
     ///
     /// If the action is a type of your own, implement [`BoxedAction`] for it and use
     /// `guard.map(BoxAction::new)`, or turn it into a closure first:
@@ -79,16 +80,15 @@ where
     /// for example from a struct field: it could also be a
     /// `LocalBoxGuard<'a, Context, BoxDetachableTask<'a, Output>>`, whose task is still `Send`.
     ///
-    /// The spawner of an async guard has to accept more than one task type here as well. With
-    /// Tokio, use `TokioLocal` instead of `spawn_local`:
+    /// With Tokio, for example, a task that is not `Send` can go to a `LocalSet`:
     ///
     /// ```rust
     /// # #[cfg(feature = "tokio")]
     /// # {
     /// use guarden::guard;
     /// use guarden::guard::boxed::LocalBoxAsyncGuard;
-    /// use guarden::task::tokio::TokioLocal;
     /// # use std::{cell::Cell, rc::Rc};
+    /// use tokio::task::spawn_local;
     /// # use tokio::task::{LocalSet, yield_now};
     ///
     /// struct Session {
@@ -97,7 +97,7 @@ where
     ///
     /// # tokio_test::block_on(LocalSet::new().run_until(async {
     /// let closed = Rc::new(Cell::new(false));
-    /// let cleanup = guard!(spawner(TokioLocal) => [closed = closed.clone()] async move {
+    /// let cleanup = guard!(spawner(spawn_local) => [closed = closed.clone()] async move {
     ///     closed.set(true);
     /// });
     ///
@@ -122,8 +122,9 @@ where
 ///
 /// For synchronous guards, the boxed value holds the closure.
 /// For asynchronous guards, the boxed value transitions in place from holding the closure
-/// to holding the produced future when fired. This in-place transition is what keeps
-/// [`ContextGuard::boxed`] on the async path down to a single heap allocation.
+/// to holding the produced future when fired, and the spawner is handed that future in the same
+/// memory. This is what keeps [`ContextGuard::boxed`] on the async path down to a single heap
+/// allocation.
 ///
 /// `fire` receives the box, so a type of your own can use it again in the same way.
 pub trait BoxedAction<Context, Output> {
@@ -231,75 +232,159 @@ pub type BoxSyncGuard<'a, Context = (), Output = ()> = BoxGuard<'a, Context, Out
 
 /// An object-safe interface for a type-erased pinned task that can be spawned.
 pub trait BoxedTask: Future {
-    /// Hands the task to the spawner that it contains.
-    fn spawn(self: BoxTask<Self>);
+    /// Hands the task to the spawner that it comes with.
+    fn spawn(self: Pin<Box<Self>>);
 }
 
-#[derive(Default)]
-enum ActionState<A, Task> {
-    #[default]
-    Empty,
-    Armed(A),
-    Fired(Task),
+/// A value with something in front of it.
+#[repr(C)]
+struct Behind<Head, T> {
+    head: Head,
+    value: T,
 }
 
-/// The boxed form of [`Spawn`].
-pub struct BoxedSpawn<Spawner, A, Task> {
-    spawner: Option<Spawner>,
-    state: ActionState<A, Task>,
+/// A spawner. Once it is gone, there is room for the function that [`Pinned::share`] puts in front
+/// of the task.
+#[repr(C)]
+union Head<Spawner> {
+    _spawner: ManuallyDrop<Spawner>,
+    _free: MaybeUninit<fn()>,
 }
 
-impl<Spawner, A, Task> BoxedSpawn<Spawner, A, Task> {
-    fn new(Spawn { spawner, action }: Spawn<Spawner, A>) -> Self {
-        Self {
-            spawner: Some(spawner),
-            state: ActionState::Armed(action),
+/// As much memory as a boxed [`Spawn`] needs, before and after it fires.
+#[repr(C)]
+union Memory<Spawner, A, Task> {
+    _armed: ManuallyDrop<Behind<Spawner, A>>,
+    _fired: ManuallyDrop<Behind<Head<Spawner>, Even<Task>>>,
+}
+
+/// A spawner and a value in the memory of a boxed [`Spawn`]. The value is first the action, and
+/// later the task.
+#[repr(transparent)]
+struct Block<T, Spawner, A, Task> {
+    memory: MaybeUninit<Memory<Spawner, A, Task>>,
+    value: PhantomData<T>,
+}
+
+type ArmedSpawn<Spawner, A, Task> = Block<A, Spawner, A, Task>;
+type FiredSpawn<Spawner, A, Task> = Block<Even<Task>, Spawner, A, Task>;
+
+impl<T, Spawner, A, Task> Block<T, Spawner, A, Task> {
+    /// Where the value is: behind a [`Head`], which there always is enough room for if it is a task,
+    /// or right behind the spawner. Most tasks contain what their action has captured. If both are
+    /// in the same place, nothing has to move.
+    ///
+    /// The compiler sorts what is in a task by alignment. The state of the task is a single byte, so
+    /// it comes last, unless the action has only captured bytes. These leave room for it in front.
+    const VALUE: usize = {
+        let state = (align_of::<T>() == 1 && size_of::<T>() < size_of::<Task>()) as usize;
+        let place = offset_of!(Behind<Head<Spawner>, T>, value) + state;
+        if place + size_of::<T>() <= size_of::<Self>() {
+            place
+        } else {
+            offset_of!(Behind<Spawner, T>, value)
+        }
+    };
+
+    #[inline]
+    fn new(spawner: Spawner, value: T) -> Box<Self> {
+        let this = Box::into_raw(Box::<Self>::new_uninit()).cast::<Self>();
+        // SAFETY: this fills all that a block consists of.
+        unsafe {
+            this.cast::<Spawner>().write(spawner);
+            Self::value(this).write(value);
+            Box::from_raw(this)
         }
     }
 
-    /// Replaces the action with the task it produces, in the same box.
-    fn ignite<Context>(mut self: Box<Self>, context: Context) -> BoxTask<Self>
+    /// Returns where the value is.
+    ///
+    /// # Safety
+    ///
+    /// `this` must point to the memory of a block.
+    #[inline]
+    unsafe fn value(this: *mut Self) -> *mut T {
+        const {
+            assert!(Self::VALUE + size_of::<T>() <= size_of::<Self>());
+            assert!(align_of::<T>() <= align_of::<Self>());
+        }
+        // SAFETY: the offset is within the block.
+        unsafe { this.byte_add(Self::VALUE).cast() }
+    }
+
+    /// Replaces the value with what `next` makes of it, in the same box.
+    #[inline]
+    fn map<U>(self: Box<Self>, next: impl FnOnce(T) -> U) -> Box<Block<U, Spawner, A, Task>> {
+        let this = Box::into_raw(self);
+        // SAFETY: all blocks have the same layout, and the spawner is at the start. In between,
+        // there is no value, so only the spawner is dropped if `next` panics.
+        unsafe {
+            let value = Self::value(this).read();
+            let mut this = Box::from_raw(this.cast::<Block<(), Spawner, A, Task>>());
+            let place = Block::<U, Spawner, A, Task>::value((&raw mut *this).cast());
+            place.write(next(value));
+            Box::from_raw(Box::into_raw(this).cast())
+        }
+    }
+}
+
+impl<T, Spawner, A, Task> Drop for Block<T, Spawner, A, Task> {
+    #[inline]
+    fn drop(&mut self) {
+        let this = ptr::from_mut(self);
+        // SAFETY: a block always has both, and nobody uses them after this.
+        unsafe {
+            // Drops the value even if the spawner panics.
+            let _value = ContextGuard::sync(Self::value(this), |value| value.drop_in_place());
+            this.cast::<Spawner>().drop_in_place();
+        }
+    }
+}
+
+impl<Spawner, A, Task> ArmedSpawn<Spawner, A, Task> {
+    /// Replaces the action with the task it produces.
+    fn ignite<Context>(self: Box<Self>, context: Context) -> Pin<Box<FiredSpawn<Spawner, A, Task>>>
     where
         A: Action<Context, Output: IntoFuture<IntoFuture = Task>>,
     {
-        let ActionState::Armed(action) = take(&mut self.state) else {
-            unreachable!("action evaluated multiple times");
-        };
-        self.state = ActionState::Fired(action.fire(context).into_future());
-        Pin::from(self)
+        Box::into_pin(self.map(|action| Even(action.fire(context).into_future())))
     }
 }
 
-impl<Spawner, A, Task> Debug for BoxedSpawn<Spawner, A, Task> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("BoxedSpawn").finish_non_exhaustive()
+impl<Spawner, A, Task> FiredSpawn<Spawner, A, Task> {
+    /// Frees the block around a task.
+    ///
+    /// # Safety
+    ///
+    /// `task` must point into a block that nobody uses any more, and be allowed to access all of
+    /// it.
+    unsafe fn free(task: *mut Even<Task>) {
+        // SAFETY: the caller guarantees that this is where the block starts.
+        unsafe { memory::free(task.byte_sub(Self::VALUE).cast::<Self>()) }
     }
 }
 
-impl<Spawner, A, Task: Future> Future for BoxedSpawn<Spawner, A, Task> {
+impl<Spawner, A, Task: Future> Future for FiredSpawn<Spawner, A, Task> {
     type Output = Task::Output;
 
     fn poll(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Self::Output> {
-        // SAFETY: the future in `Fired` is structurally pinned. It is never moved out of
-        // `state`, only dropped in place.
-        match unsafe { &mut self.get_unchecked_mut().state } {
-            ActionState::Fired(task) => unsafe { Pin::new_unchecked(task) }.poll(cx),
-            _ => unreachable!("only a fired action is exposed as a task"),
-        }
+        // SAFETY: the task is structurally pinned: it is dropped in place, or handed over in place.
+        unsafe { self.map_unchecked_mut(|this| &mut (*Self::value(this)).0) }.poll(cx)
     }
 }
 
-impl<Spawner, A, Task: Future> BoxedTask for BoxedSpawn<Spawner, A, Task>
+impl<Spawner, A, Task: Future> BoxedTask for FiredSpawn<Spawner, A, Task>
 where
-    Spawner: TaskSpawner<BoxTask<Self>>,
+    Spawner: TaskSpawner<BoxTask<Task>>,
 {
-    fn spawn(mut self: BoxTask<Self>) {
-        // SAFETY: this only takes out the spawner, which is not structurally pinned.
-        unsafe { self.as_mut().get_unchecked_mut() }
-            .spawner
-            .take()
-            .expect("task spawned multiple times")
-            .accept(self);
+    fn spawn(self: Pin<Box<Self>>) {
+        // SAFETY: the task stays pinned where it is, and now owns the block. The spawner has left
+        // room in front of it.
+        unsafe {
+            let this = Box::into_raw(Pin::into_inner_unchecked(self));
+            let spawner = this.cast::<Spawner>().read();
+            spawner.accept(Pinned::share(Self::value(this), Self::free));
+        }
     }
 }
 
@@ -319,12 +404,12 @@ pub type BoxDetachableTask<'a, Output = ()> =
     DetachableTask<BoxedSpawner, Pin<Box<dyn BoxedTask<Output = Output> + Send + 'a>>>;
 
 impl<'a, Context, Spawner, A, Task> BoxedAction<Context, BoxDetachableTask<'a, Task::Output>>
-    for BoxedSpawn<Spawner, A, Task>
+    for ArmedSpawn<Spawner, A, Task>
 where
     A: Action<Context, Output: IntoFuture<IntoFuture = Task>>,
     Task: Future,
-    Spawner: TaskSpawner<BoxTask<Self>>,
-    Self: Send + 'a,
+    Spawner: TaskSpawner<BoxTask<Task>>,
+    FiredSpawn<Spawner, A, Task>: Send + 'a,
 {
     fn fire(self: Box<Self>, context: Context) -> BoxDetachableTask<'a, Task::Output> {
         DetachableTask::assemble(BoxedSpawner, self.ignite(context))
@@ -336,11 +421,26 @@ impl<'a, Context, Spawner, A, Task> From<Spawn<Spawner, A>>
 where
     A: Action<Context, Output = Task> + Send + 'a,
     Task: IntoFuture<IntoFuture: Send + 'a>,
-    Spawner: TaskSpawner<BoxTask<BoxedSpawn<Spawner, A, Task::IntoFuture>>> + Send + 'a,
+    Spawner: TaskSpawner<BoxTask<Task::IntoFuture>> + Send + 'a,
 {
     #[inline]
-    fn from(action: Spawn<Spawner, A>) -> Self {
-        Self::new(BoxedSpawn::new(action))
+    fn from(Spawn { spawner, action }: Spawn<Spawner, A>) -> Self {
+        Self(Exclusive::new(ArmedSpawn::new(spawner, action)))
+    }
+}
+
+impl<'a, Context, Spawner, A, Task> From<Detach<Spawner, A>>
+    for BoxAction<'a, Context, BoxDetachableTask<'a, Task::Output>>
+where
+    A: Action<Context, Output = Task> + Send + 'a,
+    Task: Future + Unpin + Send + 'a,
+    Spawner: TaskSpawner<Task> + Send + 'a,
+{
+    #[inline]
+    fn from(Detach { spawner, action }: Detach<Spawner, A>) -> Self {
+        // The spawner expects the task as it is, and gets it out of the box again.
+        let spawner = |task| spawner.accept(Pinned::take(task));
+        Spawn::new(spawner, action).into()
     }
 }
 
@@ -419,12 +519,12 @@ pub type LocalBoxDetachableTask<'a, Output = ()> =
     DetachableTask<BoxedSpawner, Pin<Box<dyn BoxedTask<Output = Output> + 'a>>>;
 
 impl<'a, Context, Spawner, A, Task> BoxedAction<Context, LocalBoxDetachableTask<'a, Task::Output>>
-    for BoxedSpawn<Spawner, A, Task>
+    for ArmedSpawn<Spawner, A, Task>
 where
     A: Action<Context, Output: IntoFuture<IntoFuture = Task>>,
     Task: Future,
-    Spawner: TaskSpawner<BoxTask<Self>>,
-    Self: 'a,
+    Spawner: TaskSpawner<BoxTask<Task>>,
+    FiredSpawn<Spawner, A, Task>: 'a,
 {
     fn fire(self: Box<Self>, context: Context) -> LocalBoxDetachableTask<'a, Task::Output> {
         DetachableTask::assemble(BoxedSpawner, self.ignite(context))
@@ -440,11 +540,26 @@ impl<'a, Context, Spawner, A, Task> From<Spawn<Spawner, A>>
 where
     A: Action<Context, Output = Task> + 'a,
     Task: IntoFuture<IntoFuture: 'a>,
-    Spawner: TaskSpawner<BoxTask<BoxedSpawn<Spawner, A, Task::IntoFuture>>> + 'a,
+    Spawner: TaskSpawner<BoxTask<Task::IntoFuture>> + 'a,
 {
     #[inline]
-    fn from(action: Spawn<Spawner, A>) -> Self {
-        Self::new(BoxedSpawn::new(action))
+    fn from(Spawn { spawner, action }: Spawn<Spawner, A>) -> Self {
+        Self(Exclusive::new(ArmedSpawn::new(spawner, action)))
+    }
+}
+
+impl<'a, Context, Spawner, A, Task> From<Detach<Spawner, A>>
+    for LocalBoxAction<'a, Context, LocalBoxDetachableTask<'a, Task::Output>>
+where
+    A: Action<Context, Output = Task> + 'a,
+    Task: Future + Unpin + 'a,
+    Spawner: TaskSpawner<Task> + 'a,
+{
+    #[inline]
+    fn from(Detach { spawner, action }: Detach<Spawner, A>) -> Self {
+        // The spawner expects the task as it is, and gets it out of the box again.
+        let spawner = |task| spawner.accept(Pinned::take(task));
+        Spawn::new(spawner, action).into()
     }
 }
 
@@ -475,7 +590,6 @@ pub type LocalBoxAsyncGuard<'a, Context = (), Output = ()> =
 mod tests {
     use super::*;
     use crate::guard;
-    use crate::task::tokio::TokioLocal;
     use alloc::rc::Rc;
     use alloc::string::String;
     use alloc::sync::Arc;
@@ -621,6 +735,37 @@ mod tests {
         guard.trigger().await;
     }
 
+    #[test]
+    fn async_boxed_needs_no_more_memory_than_its_parts() {
+        type Words<const N: usize> = [usize; N];
+
+        /// Returns the size, and where the action and the task are, in words.
+        fn measure<Spawner, A, Task>() -> [usize; 3] {
+            [
+                size_of::<ArmedSpawn<Spawner, A, Task>>(),
+                ArmedSpawn::<Spawner, A, Task>::VALUE,
+                FiredSpawn::<Spawner, A, Task>::VALUE,
+            ]
+            .map(|bytes| bytes / size_of::<usize>())
+        }
+
+        // The task contains what the action has captured, and takes its place.
+        assert_eq!(measure::<Words<2>, Words<5>, Words<6>>(), [8, 2, 2]);
+        assert_eq!(measure::<Words<1>, Words<5>, Words<6>>(), [7, 1, 1]);
+        assert_eq!(measure::<(), Words<5>, Words<6>>(), [7, 1, 1]);
+        assert_eq!(measure::<u8, Words<5>, Words<6>>(), [7, 1, 1]);
+
+        // The action is larger, and would need more memory in the same place.
+        assert_eq!(measure::<Words<2>, Words<6>, Words<1>>(), [8, 2, 2]);
+        assert_eq!(measure::<(), Words<6>, Words<1>>(), [6, 0, 1]);
+
+        // If there are only bytes, the state of the task is in front of them, unless it has none.
+        type Bytes<const N: usize> = [u8; N];
+        let task = FiredSpawn::<(), Bytes<5>, Bytes<6>>::VALUE;
+        assert_eq!(ArmedSpawn::<(), Bytes<5>, Bytes<6>>::VALUE, task + 1);
+        assert_eq!(ArmedSpawn::<(), Bytes<6>, Bytes<6>>::VALUE, task);
+    }
+
     #[tokio::test]
     async fn async_boxed_drop() {
         let fired = Arc::new(AtomicUsize::new(0));
@@ -662,7 +807,7 @@ mod tests {
     #[tokio::test]
     async fn async_boxed_accepts_non_sync_future() {
         // `Send` but not `Sync`, like the futures behind `BoxFuture` or `#[async_trait]`.
-        let inner: BoxTask<dyn Future<Output = usize> + Send> = Box::pin(async { 41 });
+        let inner: Pin<Box<dyn Future<Output = usize> + Send>> = Box::pin(async { 41 });
         let boxed = guard!([inner] async move { inner.await + 1 }).boxed();
 
         assert_eq!(boxed.trigger().await, 42);
@@ -670,7 +815,7 @@ mod tests {
 
     #[tokio::test]
     async fn async_boxed_accepts_non_sync_closure() {
-        let inner: BoxTask<dyn Future<Output = usize> + Send> = Box::pin(async { 41 });
+        let inner: Pin<Box<dyn Future<Output = usize> + Send>> = Box::pin(async { 41 });
         // Without brackets, `inner` belongs to the closure instead of the context.
         let boxed = guard!(async move { inner.await + 1 }).boxed();
 
@@ -771,7 +916,7 @@ mod tests {
     async fn async_boxed_local_accepts_non_send_future() {
         let sum = Rc::new(Cell::new(0));
         let guard = |n: usize| -> LocalBoxAsyncGuard<'static, (Rc<Cell<usize>>, usize), usize> {
-            guard!(spawner(TokioLocal) => [sum = sum.clone(), n] async move {
+            guard!(spawner(tokio::task::spawn_local) => [sum = sum.clone(), n] async move {
                 tokio::task::yield_now().await;
                 sum.set(sum.get() + n);
                 sum.get()

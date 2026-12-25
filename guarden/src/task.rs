@@ -1,5 +1,7 @@
 //! Tasks, which are polled inline and go to a spawner if they are dropped before they finish.
 
+pub mod pinned;
+
 use crate::guard::ContextGuard;
 use crate::guard::action::Action;
 use alloc::boxed::Box;
@@ -7,13 +9,20 @@ use core::fmt::{self, Debug};
 use core::pin::Pin;
 use core::task::{Context, Poll};
 use futures_core::future::FusedFuture;
+use pinned::Pinned;
 
-/// A pinned, heap-allocated task.
+/// A pinned, heap-allocated task, as guards hand it to their spawner.
 ///
 /// **Why Box?** Heap allocation is required because if the task detaches,
 /// it outlives the current stack frame. `Pin<Box<_>>` ensures its memory address
 /// remains completely stable during and after the transfer.
-pub type BoxTask<Task> = Pin<Box<Task>>;
+///
+/// It is a real `Pin<Box<_>>`, so it turns into a trait object without another allocation, for
+/// example into a `Pin<Box<dyn Future<Output = ()> + Send>>`. What is inside of the box, however,
+/// is [`Pinned`] instead of the task itself, because the task of a
+/// [boxed guard](crate::guard::boxed) shares its memory with other things. [`Pinned::pin`] creates
+/// such a task, and [`Pinned::take`] takes it out again.
+pub type BoxTask<Task> = Pin<Box<Pinned<Task>>>;
 
 // region DetachableTask
 
@@ -93,7 +102,7 @@ impl<Spawner: TaskSpawner<BoxTask<Task>>, Task> DetachableTask<Spawner, BoxTask<
     ///
     /// With the `()` spawner, detachment drops the task without scheduling it.
     pub fn new(spawner: Spawner, task: Task) -> Self {
-        Self::assemble(spawner, Box::pin(task))
+        Self::assemble(spawner, Pinned::pin(task))
     }
 }
 

@@ -1,5 +1,6 @@
 use guarden::guard::ContextGuard;
 use guarden::guard::action::{Action, Detach, Spawn};
+use guarden::task::pinned::Pinned;
 use guarden::task::{BoxTask, DetachableTask};
 use std::cell::Cell;
 use std::future::{Ready, poll_fn, ready};
@@ -117,6 +118,27 @@ fn spawners_can_take_tasks_that_are_not_futures() {
     drop(ContextGuard::assemble(7, Detach::new(spawner, Job)));
 
     assert_eq!(queue, [7]);
+}
+
+#[test]
+fn boxed_tasks_give_access_to_what_is_inside() {
+    let token = Rc::new(());
+    let count = || Rc::strong_count(&token);
+
+    let task = DetachableTask::new((), ready(token.clone())).reclaim();
+    let mut task: BoxTask<_> = task.expect("task has not finished");
+    assert_eq!(format!("{task:?}"), format!("{:?}", ready(())));
+    assert!(poll_once(Pinned::project(task.as_mut())).is_ready());
+    assert_eq!(count(), 1);
+    drop(task);
+
+    let task = Pinned::take(Pinned::pin(ready(token.clone())));
+    assert_eq!(count(), 2);
+    drop(task);
+    assert_eq!(count(), 1);
+
+    drop(Pinned::pin(token.clone()));
+    assert_eq!(count(), 1);
 }
 
 #[test]

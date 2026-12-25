@@ -1,15 +1,16 @@
 use guarden::guard;
 use guarden::guard::ContextGuard;
-use guarden::guard::action::Action;
+use guarden::guard::action::{Action, Detach};
 use guarden::guard::boxed::{
     BoxAction, BoxAsyncGuard, BoxDetachableTask, BoxGuard, BoxSyncGuard, BoxedAction,
     LocalBoxAsyncGuard, LocalBoxGuard, LocalBoxSyncGuard,
 };
-use guarden::task::{DetachableTask, TaskSpawner};
+use guarden::task::{BoxTask, DetachableTask, TaskSpawner};
 use std::cell::Cell;
 use std::fmt::Debug;
-use std::future::poll_fn;
+use std::future::{Ready, poll_fn, ready};
 use std::mem::{replace, take};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::{Pin, pin};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -168,20 +169,20 @@ fn boxing_does_not_change_what_async_guards_do() {
         log.take()
     }
 
-    let guard = |log: Log| {
-        let spawner = Finish(log.clone());
-        ContextGuard::with_spawner(1, spawner, move |n: usize| async move {
-            log.add(format!("started with {n}"));
-            let mut polled = false;
-            poll_fn(|_| match replace(&mut polled, true) {
-                false => Poll::Pending,
-                true => Poll::Ready(()),
-            })
-            .await;
-            log.add("finished");
-            n * 10
+    async fn body(log: Log, n: usize) -> usize {
+        log.add(format!("started with {n}"));
+        let mut polled = false;
+        poll_fn(|_| match replace(&mut polled, true) {
+            false => Poll::Pending,
+            true => Poll::Ready(()),
         })
-    };
+        .await;
+        log.add("finished");
+        n * 10
+    }
+
+    let guard =
+        |log: Log| ContextGuard::with_spawner(1, Finish(log.clone()), move |n: usize| body(log, n));
     let steps = observe(guard);
     assert_eq!(
         steps,
@@ -221,6 +222,79 @@ fn boxing_does_not_change_what_async_guards_do() {
         guard(log).boxed().boxed_local()
     };
     assert_eq!(observe(send), steps);
+
+    // The same with a task in a box that the action chose.
+    let guard = |log: Log| {
+        let spawner = Finish(log.clone());
+        let action = Detach::new(spawner, move |n: usize| Box::pin(body(log, n)));
+        ContextGuard::assemble(1, action)
+    };
+    assert_eq!(observe(guard), steps);
+    assert_eq!(observe(|log| guard(log).boxed()), steps);
+    assert_eq!(observe(|log| guard(log).boxed_local()), steps);
+}
+
+#[test]
+fn boxing_does_not_change_what_spawners_are_handed() {
+    // Closures only accept a single type.
+    let queue = Mutex::new(Vec::new());
+    let spawner = |task: BoxTask<Ready<usize>>| queue.lock().unwrap().push(task);
+    let guard = |n| ContextGuard::with_spawner(n, spawner, ready);
+    drop(DetachableTask::new(spawner, ready(0)));
+    drop(guard(1));
+    drop(guard(2).boxed());
+    drop(guard(3).boxed_local());
+    drop(guard(4).boxed().trigger().reclaim());
+
+    let poll = |mut task: BoxTask<Ready<_>>| poll_once(task.as_mut());
+    let tasks = queue.into_inner().unwrap();
+    assert_eq!(
+        tasks.into_iter().map(poll).collect::<Vec<_>>(),
+        [0, 1, 2, 3].map(Poll::Ready)
+    );
+
+    let queue = Mutex::new(Vec::new());
+    let spawner = |task: Ready<usize>| queue.lock().unwrap().push(task);
+    let guard = |n| ContextGuard::assemble(n, Detach::new(spawner, ready));
+    drop(DetachableTask::assemble(spawner, ready(0)));
+    drop(guard(1));
+    drop(guard(2).boxed());
+    drop(guard(3).boxed_local());
+
+    let tasks = queue.into_inner().unwrap();
+    assert_eq!(
+        tasks.into_iter().map(Ready::into_inner).collect::<Vec<_>>(),
+        [0, 1, 2, 3]
+    );
+}
+
+#[test]
+fn boxed_guards_drop_everything_once() {
+    let token = Arc::new(());
+    let guard = |action: fn(Arc<()>) -> Ready<Arc<()>>| {
+        let (spawner, context) = (token.clone(), token.clone());
+        let spawner = move |task: BoxTask<_>| {
+            let _spawner = &spawner;
+            drop(task as Pin<Box<dyn Future<Output = Arc<()>> + Send>>);
+        };
+        ContextGuard::with_spawner(context, spawner, action).boxed()
+    };
+    let count = || Arc::strong_count(&token);
+
+    drop(guard(ready));
+    assert_eq!(count(), 1);
+    drop(guard(ready).defuse());
+    assert_eq!(count(), 1);
+    drop(guard(ready).trigger().reclaim());
+    assert_eq!(count(), 1);
+    let mut task = guard(ready).trigger();
+    drop(poll_once(Pin::new(&mut task)));
+    drop(task);
+    assert_eq!(count(), 1);
+
+    let guard = guard(|_| panic!("panic in the action"));
+    assert!(catch_unwind(AssertUnwindSafe(|| guard.trigger())).is_err());
+    assert_eq!(count(), 1);
 }
 
 #[test]
@@ -280,4 +354,54 @@ fn custom_actions_can_reuse_their_box() {
     let guard = ContextGuard::assemble(2, BoxAction::new(Tally(40)));
     let tally: Box<Tally> = guard.trigger();
     assert_eq!(tally.0, 42);
+}
+
+#[test]
+fn the_parts_of_boxed_guards_can_have_any_shape() {
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    #[repr(align(64))]
+    struct Wide(u8);
+
+    trait Part: Debug + Copy + PartialEq + Unpin + Send + 'static {}
+    impl<T: Debug + Copy + PartialEq + Unpin + Send + 'static> Part for T {}
+
+    fn check(spawner: impl Part, action: impl Part, value: impl Part) {
+        let queue = Mutex::new(None);
+        let queue = &queue;
+        let guard = || {
+            let spawner = move |task: BoxTask<_>| *queue.lock().unwrap() = Some((task, spawner));
+            let action = move |()| {
+                assert_eq!(action, action);
+                ready(value)
+            };
+            ContextGuard::with_spawner((), spawner, action).boxed()
+        };
+
+        let mut task = guard().trigger();
+        assert_eq!(poll_once(Pin::new(&mut task)), Poll::Ready(value));
+
+        drop(guard());
+        let (mut task, part) = queue.lock().unwrap().take().unwrap();
+        assert_eq!(part, spawner);
+        assert_eq!(poll_once(task.as_mut()), Poll::Ready(value));
+    }
+
+    fn actions(spawner: impl Part, value: impl Part) {
+        check(spawner, (), value);
+        check(spawner, 1u8, value);
+        check(spawner, [2u8; 101], value);
+        check(spawner, Wide(3), value);
+    }
+
+    fn spawners(value: impl Part) {
+        actions((), value);
+        actions(4u8, value);
+        actions([5u8; 101], value);
+        actions(Wide(6), value);
+    }
+
+    spawners(());
+    spawners(7u8);
+    spawners([8u8; 101]);
+    spawners(Wide(9));
 }
