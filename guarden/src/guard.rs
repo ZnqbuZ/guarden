@@ -53,7 +53,7 @@ impl<Context, A: Action<Context>> ContextGuard<Context, A> {
     /// Creates a guard from a context and any [`Action`].
     ///
     /// This is the most direct constructor, which the other ones build on. Use it for your
-    /// own [`Action`] types, with [`Spawn::new`] if they are async, or to put the parts from
+    /// own [`Action`] types, with [`Spawn::new`] or [`Detach::new`](action::Detach::new) if they are async, or to put the parts from
     /// [`disassemble`](Self::disassemble) back together.
     #[inline]
     pub fn assemble(context: Context, action: A) -> Self {

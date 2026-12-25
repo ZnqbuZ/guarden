@@ -57,8 +57,11 @@ impl<T> Exclusive<T> {
     }
 }
 
-/// The action of an async guard: it fires another action and wraps the resulting task in a
-/// [`DetachableTask`] with a spawner.
+/// The action of an async guard: it fires another action, puts the resulting future on the heap,
+/// and wraps it in a [`DetachableTask`] with a spawner.
+///
+/// To hand something else to the spawner, or a future that is not in a [`BoxTask`], use
+/// [`Detach`].
 pub struct Spawn<Spawner, A> {
     pub(crate) spawner: Spawner,
     pub(crate) action: A,
@@ -120,6 +123,72 @@ where
     #[inline]
     fn fire(self, context: Context) -> Self::Output {
         DetachableTask::new(self.spawner, self.action.fire(context))
+    }
+}
+
+/// Like [`Spawn`], but wraps what the action returns as it is, without allocating.
+///
+/// The action decides what the spawner is handed: a value that is not a future at all, a future
+/// that does not need a box, or one in a box of your own. The latter can turn into any trait
+/// object:
+///
+/// ```rust
+/// use guarden::guard::ContextGuard;
+/// use guarden::guard::action::Detach;
+///
+/// trait Job {
+///     fn run(self: Box<Self>) -> String;
+/// }
+///
+/// struct Close(&'static str);
+///
+/// impl Job for Close {
+///     fn run(self: Box<Self>) -> String {
+///         format!("closed {}", self.0)
+///     }
+/// }
+///
+/// let mut queue: Vec<Box<dyn Job>> = Vec::new();
+/// let spawner = |job: Box<Close>| queue.push(job);
+/// drop(ContextGuard::assemble(
+///     "db",
+///     Detach::new(spawner, |name| Box::new(Close(name))),
+/// ));
+///
+/// assert_eq!(queue.remove(0).run(), "closed db");
+/// ```
+///
+/// If the result is a future and [`Unpin`], as every `Pin<Box<_>>` is, the task that
+/// [`trigger`](crate::guard::ContextGuard::trigger) returns can be awaited.
+pub struct Detach<Spawner, A> {
+    pub(crate) spawner: Spawner,
+    pub(crate) action: A,
+}
+
+impl<Spawner, A> Detach<Spawner, A> {
+    /// Wraps `action`, whose result goes to `spawner` when it is detached.
+    #[inline]
+    pub fn new(spawner: Spawner, action: A) -> Self {
+        Self { spawner, action }
+    }
+}
+
+impl<Spawner, A> Debug for Detach<Spawner, A> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Detach").finish_non_exhaustive()
+    }
+}
+
+impl<Context, Spawner, A, Task> Action<Context> for Detach<Spawner, A>
+where
+    A: Action<Context, Output = Task>,
+    Spawner: TaskSpawner<Task>,
+{
+    type Output = DetachableTask<Spawner, Task>;
+
+    #[inline]
+    fn fire(self, context: Context) -> Self::Output {
+        DetachableTask::assemble(self.spawner, self.action.fire(context))
     }
 }
 

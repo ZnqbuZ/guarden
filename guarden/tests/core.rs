@@ -1,5 +1,5 @@
 use guarden::guard::ContextGuard;
-use guarden::guard::action::{Action, Spawn};
+use guarden::guard::action::{Action, Detach, Spawn};
 use guarden::task::{BoxTask, DetachableTask};
 use std::cell::Cell;
 use std::future::{Ready, poll_fn, ready};
@@ -79,8 +79,8 @@ fn spawners_can_take_tasks_that_are_not_futures() {
     struct Job(u32);
 
     let mut queue = Vec::new();
-    let spawner = |job: BoxTask<Job>| queue.push(job.0);
-    drop(ContextGuard::assemble(7, Spawn::new(spawner, Job)));
+    let spawner = |job: Job| queue.push(job.0);
+    drop(ContextGuard::assemble(7, Detach::new(spawner, Job)));
 
     assert_eq!(queue, [7]);
 }
