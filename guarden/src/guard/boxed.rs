@@ -401,18 +401,18 @@ impl<Task: ?Sized + BoxedTask> TaskSpawner<Pin<Box<Task>>> for BoxSpawner {
 }
 
 /// The task of a triggered [`BoxAsyncGuard`].
-pub type BoxDetachableTask<'a, Output = ()> =
-    DetachableTask<BoxSpawner, Pin<Box<dyn BoxedTask<Output = Output> + Send + 'a>>>;
+pub type BoxDetachableTask<'t, Output = ()> =
+    DetachableTask<BoxSpawner, Pin<Box<dyn BoxedTask<Output = Output> + Send + 't>>>;
 
-impl<'a, Context, Spawner, A, Task> BoxedAction<Context, BoxDetachableTask<'a, Task::Output>>
+impl<'t, Context, Spawner, A, Task> BoxedAction<Context, BoxDetachableTask<'t, Task::Output>>
     for ArmedSpawn<Spawner, A, Task>
 where
     A: Action<Context, Output: IntoFuture<IntoFuture = Task>>,
     Task: Future,
     Spawner: TaskSpawner<BoxTask<Task>>,
-    FiredSpawn<Spawner, A, Task>: Send + 'a,
+    FiredSpawn<Spawner, A, Task>: Send + 't,
 {
-    fn fire(self: Box<Self>, context: Context) -> BoxDetachableTask<'a, Task::Output> {
+    fn fire(self: Box<Self>, context: Context) -> BoxDetachableTask<'t, Task::Output> {
         DetachableTask::assemble(BoxSpawner, self.ignite(context))
     }
 }
@@ -516,18 +516,18 @@ impl<'a, Context, Output> From<BoxAction<'a, Context, Output>>
 pub type LocalBoxSyncGuard<'a, Context = (), Output = ()> = LocalBoxGuard<'a, Context, Output>;
 
 /// Like [`BoxDetachableTask`], without having to be `Send`.
-pub type LocalBoxDetachableTask<'a, Output = ()> =
-    DetachableTask<BoxSpawner, Pin<Box<dyn BoxedTask<Output = Output> + 'a>>>;
+pub type LocalBoxDetachableTask<'t, Output = ()> =
+    DetachableTask<BoxSpawner, Pin<Box<dyn BoxedTask<Output = Output> + 't>>>;
 
-impl<'a, Context, Spawner, A, Task> BoxedAction<Context, LocalBoxDetachableTask<'a, Task::Output>>
+impl<'t, Context, Spawner, A, Task> BoxedAction<Context, LocalBoxDetachableTask<'t, Task::Output>>
     for ArmedSpawn<Spawner, A, Task>
 where
     A: Action<Context, Output: IntoFuture<IntoFuture = Task>>,
     Task: Future,
     Spawner: TaskSpawner<BoxTask<Task>>,
-    FiredSpawn<Spawner, A, Task>: 'a,
+    FiredSpawn<Spawner, A, Task>: 't,
 {
-    fn fire(self: Box<Self>, context: Context) -> LocalBoxDetachableTask<'a, Task::Output> {
+    fn fire(self: Box<Self>, context: Context) -> LocalBoxDetachableTask<'t, Task::Output> {
         DetachableTask::assemble(BoxSpawner, self.ignite(context))
     }
 }
@@ -565,15 +565,15 @@ where
 }
 
 /// Adds another box, because the action now returns a task of another type.
-impl<'a, 'task, Context, Output> From<BoxAction<'a, Context, BoxDetachableTask<'task, Output>>>
+impl<'a, 't, Context, Output> From<BoxAction<'a, Context, BoxDetachableTask<'t, Output>>>
     for LocalBoxAction<'a, Context, LocalBoxDetachableTask<'a, Output>>
 where
-    'task: 'a,
+    't: 'a,
     Context: 'a,
     Output: 'a,
 {
     #[inline]
-    fn from(action: BoxAction<'a, Context, BoxDetachableTask<'task, Output>>) -> Self {
+    fn from(action: BoxAction<'a, Context, BoxDetachableTask<'t, Output>>) -> Self {
         Self::new(|context| {
             let task = action.fire(context).reclaim();
             LocalBoxDetachableTask::assemble(BoxSpawner, task.expect("task has not finished"))
