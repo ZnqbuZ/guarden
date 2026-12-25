@@ -17,15 +17,15 @@ pub type BoxTask<Task> = Pin<Box<Task>>;
 
 // region DetachableTask
 
-struct DetachableTaskContext<Spawner, Task: ?Sized> {
+struct DetachableTaskContext<Spawner, Task> {
     spawner: Spawner,
     /// `None` once the task has completed or panicked.
-    task: Option<BoxTask<Task>>,
+    task: Option<Task>,
 }
 
 struct DetachableTaskGuard;
 
-impl<Spawner: TaskSpawner<Task>, Task: ?Sized> Action<DetachableTaskContext<Spawner, Task>>
+impl<Spawner: TaskSpawner<Task>, Task> Action<DetachableTaskContext<Spawner, Task>>
     for DetachableTaskGuard
 {
     type Output = ();
@@ -51,6 +51,9 @@ impl<Spawner: TaskSpawner<Task>, Task: ?Sized> Action<DetachableTaskContext<Spaw
 /// The task can also be polled by reference, for example as `&mut task` in `select!`,
 /// and be awaited, [detached](Self::detach), or [reclaimed](Self::reclaim) afterwards.
 ///
+/// `Task` is exactly what the spawner is handed. It is a [`BoxTask`] unless you choose something
+/// else with [`assemble`](Self::assemble).
+///
 /// # Advantages over `tokio::spawn` + `.await JoinHandle`
 ///
 /// 1. **Zero Initial Scheduling Overhead**: Prioritizes inline execution. If the task
@@ -68,21 +71,21 @@ impl<Spawner: TaskSpawner<Task>, Task: ?Sized> Action<DetachableTaskContext<Spaw
 ///    > will be silently lost**. Do not rely on implicit local state across `.await` points inside
 ///    > the guarded future.
 #[must_use = "tasks do nothing unless awaited or polled; dropping this task invokes its configured spawner"]
-pub struct DetachableTask<Spawner: TaskSpawner<Task>, Task: ?Sized> {
+pub struct DetachableTask<Spawner: TaskSpawner<Task>, Task> {
     guard: ContextGuard<DetachableTaskContext<Spawner, Task>, DetachableTaskGuard>,
 }
 
-// The task is pinned inside its own box, and the spawner is only ever moved out by value.
+// The task is only polled if it is `Unpin`, and the spawner is only ever moved out by value.
 // Neither depends on this struct staying in place.
-impl<Spawner: TaskSpawner<Task>, Task: ?Sized> Unpin for DetachableTask<Spawner, Task> {}
+impl<Spawner: TaskSpawner<Task>, Task> Unpin for DetachableTask<Spawner, Task> {}
 
-impl<Spawner: TaskSpawner<Task>, Task: ?Sized> Debug for DetachableTask<Spawner, Task> {
+impl<Spawner: TaskSpawner<Task>, Task> Debug for DetachableTask<Spawner, Task> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DetachableTask").finish_non_exhaustive()
     }
 }
 
-impl<Spawner: TaskSpawner<Task>, Task> DetachableTask<Spawner, Task> {
+impl<Spawner: TaskSpawner<BoxTask<Task>>, Task> DetachableTask<Spawner, BoxTask<Task>> {
     /// Creates a detachable task with an explicit spawner, with or without Tokio.
     ///
     /// The task starts in inline polling mode and only moves to `spawner`
@@ -94,14 +97,14 @@ impl<Spawner: TaskSpawner<Task>, Task> DetachableTask<Spawner, Task> {
     }
 }
 
-impl<Spawner: TaskSpawner<Task>, Task: ?Sized> DetachableTask<Spawner, Task> {
-    /// Creates a detachable task from an already-pinned, heap-allocated task.
+impl<Spawner: TaskSpawner<Task>, Task> DetachableTask<Spawner, Task> {
+    /// Creates a detachable task from anything that the spawner accepts.
     ///
-    /// Unlike [`new`](Self::new), this accepts a pre-pinned
-    /// `BoxTask<Task>` and does **not** perform an additional heap allocation.
-    /// Use this when the task is already on the heap (e.g. produced by
-    /// type-erased guards).
-    pub fn assemble(spawner: Spawner, task: BoxTask<Task>) -> Self {
+    /// Unlike [`new`](Self::new), this does **not** allocate, and hands `task` to the spawner
+    /// as it is. Awaiting it requires a future that is [`Unpin`], because it may still move after
+    /// it has been polled. That is the case for futures in a `Pin<Box<_>>`, and for some others,
+    /// such as the receivers of channels.
+    pub fn assemble(spawner: Spawner, task: Task) -> Self {
         DetachableTask {
             guard: ContextGuard::assemble(
                 DetachableTaskContext {
@@ -122,12 +125,12 @@ impl<Spawner: TaskSpawner<Task>, Task: ?Sized> DetachableTask<Spawner, Task> {
         self.guard.trigger()
     }
 
-    /// Cancels detachment and returns the pinned task back to the caller.
+    /// Cancels detachment and returns the task back to the caller.
     ///
     /// This is useful when you need to move execution ownership elsewhere
     /// manually. Returns `None` if the task has already completed.
     #[inline]
-    pub fn reclaim(self) -> Option<BoxTask<Task>> {
+    pub fn reclaim(self) -> Option<Task> {
         self.guard.defuse().task
     }
 }
@@ -143,25 +146,72 @@ impl<Spawner: TaskSpawner<Task>, Task: ?Sized> DetachableTask<Spawner, Task> {
 /// Functions and closures that take the task are spawners as well, and what they return is
 /// dropped. That is fine for Tokio's `JoinHandle`, but a handle that cancels its task on drop
 /// has to be detached first, as in `|task| smol::spawn(task).detach()`.
-pub trait TaskSpawner<Task: ?Sized> {
+///
+/// A spawner of your own does not have to know how a task is stored:
+///
+/// ```rust
+/// use guarden::guard;
+/// use guarden::task::TaskSpawner;
+/// use std::thread;
+///
+/// struct Thread;
+///
+/// impl<Task: Future + Send + 'static> TaskSpawner<Task> for Thread {
+///     fn accept(self, task: Task) {
+///         thread::spawn(|| {
+///             # let block_on = tokio_test::block_on::<Task>;
+///             block_on(task);
+///         });
+///     }
+/// }
+///
+/// drop(guard!(spawner(Thread) => async move { println!("closed") }));
+/// ```
+///
+/// But if it puts tasks into boxes anyway, it can take them as `Pin<Box<_>>`. This is the form that
+/// guards hand over, and it turns into a trait object without another allocation:
+///
+/// ```rust
+/// use guarden::guard;
+/// use guarden::task::TaskSpawner;
+/// use std::pin::Pin;
+/// use std::sync::mpsc::{Sender, channel};
+///
+/// struct Queue(Sender<Pin<Box<dyn Future<Output = ()> + Send>>>);
+///
+/// impl<Task: Future<Output = ()> + Send + 'static> TaskSpawner<Pin<Box<Task>>> for Queue {
+///     fn accept(self, task: Pin<Box<Task>>) {
+///         self.0.send(task).ok();
+///     }
+/// }
+///
+/// let (tx, rx) = channel();
+/// drop(guard!(spawner(Queue(tx)) => async move { println!("closed") }));
+/// # tokio_test::block_on(async {
+/// for task in rx {
+///     task.await;
+/// }
+/// # });
+/// ```
+pub trait TaskSpawner<Task> {
     /// Consumes `self` and handles `task` according to the spawner's policy.
-    fn accept(self, task: BoxTask<Task>);
+    fn accept(self, task: Task);
 }
 
-impl<F, Output, Task: ?Sized> TaskSpawner<Task> for F
+impl<F, Output, Task> TaskSpawner<Task> for F
 where
-    F: FnOnce(BoxTask<Task>) -> Output,
+    F: FnOnce(Task) -> Output,
 {
     #[inline]
-    fn accept(self, task: BoxTask<Task>) {
+    fn accept(self, task: Task) {
         self(task);
     }
 }
 
-/// Drops the pinned task, without polling or scheduling it.
-impl<Task: ?Sized> TaskSpawner<Task> for () {
+/// Drops the task, without polling or scheduling it.
+impl<Task> TaskSpawner<Task> for () {
     #[inline]
-    fn accept(self, task: BoxTask<Task>) {
+    fn accept(self, task: Task) {
         drop(task);
     }
 }
@@ -169,7 +219,7 @@ impl<Task: ?Sized> TaskSpawner<Task> for () {
 /// Hands detached tasks to [Tokio](https://tokio.rs).
 #[cfg(feature = "tokio")]
 pub mod tokio {
-    use super::{BoxTask, TaskSpawner};
+    use super::TaskSpawner;
     use tokio::runtime::Handle;
     use tokio::task::spawn_local;
 
@@ -189,11 +239,11 @@ pub mod tokio {
     /// ```
     impl<Task> TaskSpawner<Task> for Handle
     where
-        Task: ?Sized + Future + Send + 'static,
-        <Task as Future>::Output: Send + 'static,
+        Task: Future + Send + 'static,
+        Task::Output: Send + 'static,
     {
         #[inline]
-        fn accept(self, task: BoxTask<Task>) {
+        fn accept(self, task: Task) {
             self.spawn(task);
         }
     }
@@ -221,11 +271,11 @@ pub mod tokio {
 
     impl<Task> TaskSpawner<Task> for TokioHandle
     where
-        Task: ?Sized + Future + Send + 'static,
-        <Task as Future>::Output: Send + 'static,
+        Task: Future + Send + 'static,
+        Task::Output: Send + 'static,
     {
         #[inline]
-        fn accept(self, task: BoxTask<Task>) {
+        fn accept(self, task: Task) {
             self.handle
                 .unwrap_or_else(|| Handle::current())
                 .accept(task);
@@ -245,11 +295,11 @@ pub mod tokio {
 
     impl<Task> TaskSpawner<Task> for TokioLocal
     where
-        Task: ?Sized + Future + 'static,
-        <Task as Future>::Output: 'static,
+        Task: Future + 'static,
+        Task::Output: 'static,
     {
         #[inline]
-        fn accept(self, task: BoxTask<Task>) {
+        fn accept(self, task: Task) {
             spawn_local(task);
         }
     }
@@ -262,7 +312,7 @@ pub type DefaultSpawner = tokio::TokioHandle;
 
 /// Creates a task with [`DefaultSpawner`]. Awaiting it polls inline.
 #[cfg(feature = "tokio")]
-impl<Task> From<Task> for DetachableTask<DefaultSpawner, Task::IntoFuture>
+impl<Task> From<Task> for DetachableTask<DefaultSpawner, BoxTask<Task::IntoFuture>>
 where
     Task: IntoFuture,
     Task::IntoFuture: Send + 'static,
@@ -274,23 +324,22 @@ where
     }
 }
 
-impl<Spawner: TaskSpawner<Task>, Task: ?Sized + Future> Future for DetachableTask<Spawner, Task> {
+impl<Spawner: TaskSpawner<Task>, Task: Future + Unpin> Future for DetachableTask<Spawner, Task> {
     type Output = Task::Output;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let context = &mut *self.guard;
-        // `take()` instead of `as_mut()` for panic safety: a panicking `poll()`
-        // must not leave a potentially inconsistent future behind.
-        let mut task = context.task.take().expect("task polled after completion");
-        let poll = task.as_mut().poll(cx);
+        // Unless the task is pending, it has to go. A panicking `poll()`, too, must not leave a
+        // potentially inconsistent future behind.
+        let mut task = ContextGuard::sync(&mut self.guard.task, |task| *task = None);
+        let poll = Pin::new(task.as_mut().expect("task polled after completion")).poll(cx);
         if poll.is_pending() {
-            context.task = Some(task);
+            task.defuse();
         }
         poll
     }
 }
 
-impl<Spawner: TaskSpawner<Task>, Task: ?Sized + Future> FusedFuture
+impl<Spawner: TaskSpawner<Task>, Task: Future + Unpin> FusedFuture
     for DetachableTask<Spawner, Task>
 {
     #[inline]
@@ -613,7 +662,7 @@ mod tests {
         #[derive(Clone)]
         struct MockSpawner(Arc<AtomicUsize>);
         impl<T> crate::task::TaskSpawner<T> for MockSpawner {
-            fn accept(self, _task: crate::task::BoxTask<T>) {
+            fn accept(self, _task: T) {
                 self.0.fetch_add(1, Ordering::SeqCst);
             }
         }

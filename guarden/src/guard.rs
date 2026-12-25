@@ -3,7 +3,7 @@
 pub mod action;
 pub mod boxed;
 
-use crate::task::TaskSpawner;
+use crate::task::{BoxTask, TaskSpawner};
 use action::{Action, Exclusive, Infer, Spawn};
 use core::fmt::{self, Debug};
 use core::mem::ManuallyDrop;
@@ -132,7 +132,7 @@ impl<Context, Spawner, F, Task> ContextGuard<Context, Spawn<Spawner, F>>
 where
     F: FnOnce(Context) -> Task,
     Task: Future,
-    Spawner: TaskSpawner<Task>,
+    Spawner: TaskSpawner<BoxTask<Task>>,
 {
     /// Creates an async guard with a custom task spawner.
     ///

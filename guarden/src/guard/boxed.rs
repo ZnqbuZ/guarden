@@ -289,7 +289,10 @@ impl<Spawner, A, Task: Future> Future for BoxedSpawn<Spawner, A, Task> {
     }
 }
 
-impl<Spawner: TaskSpawner<Self>, A, Task: Future> BoxedTask for BoxedSpawn<Spawner, A, Task> {
+impl<Spawner, A, Task: Future> BoxedTask for BoxedSpawn<Spawner, A, Task>
+where
+    Spawner: TaskSpawner<BoxTask<Self>>,
+{
     fn spawn(mut self: BoxTask<Self>) {
         // SAFETY: this only takes out the spawner, which is not structurally pinned.
         unsafe { self.as_mut().get_unchecked_mut() }
@@ -304,23 +307,23 @@ impl<Spawner: TaskSpawner<Self>, A, Task: Future> BoxedTask for BoxedSpawn<Spawn
 #[derive(Debug, Default, Clone, Copy)]
 pub struct BoxedSpawner;
 
-impl<Task: ?Sized + BoxedTask> TaskSpawner<Task> for BoxedSpawner {
+impl<Task: ?Sized + BoxedTask> TaskSpawner<Pin<Box<Task>>> for BoxedSpawner {
     #[inline]
-    fn accept(self, task: BoxTask<Task>) {
+    fn accept(self, task: Pin<Box<Task>>) {
         task.spawn()
     }
 }
 
 /// The task of a triggered [`BoxAsyncGuard`].
 pub type BoxDetachableTask<'a, Output = ()> =
-    DetachableTask<BoxedSpawner, dyn BoxedTask<Output = Output> + Send + 'a>;
+    DetachableTask<BoxedSpawner, Pin<Box<dyn BoxedTask<Output = Output> + Send + 'a>>>;
 
 impl<'a, Context, Spawner, A, Task> BoxedAction<Context, BoxDetachableTask<'a, Task::Output>>
     for BoxedSpawn<Spawner, A, Task>
 where
     A: Action<Context, Output = Task>,
     Task: Future,
-    Spawner: TaskSpawner<Self>,
+    Spawner: TaskSpawner<BoxTask<Self>>,
     Self: Send + 'a,
 {
     fn fire(self: Box<Self>, context: Context) -> BoxDetachableTask<'a, Task::Output> {
@@ -333,7 +336,7 @@ impl<'a, Context, Spawner, A, Task> From<Spawn<Spawner, A>>
 where
     A: Action<Context, Output = Task> + Send + 'a,
     Task: Future + Send + 'a,
-    Spawner: TaskSpawner<BoxedSpawn<Spawner, A, Task>> + Send + 'a,
+    Spawner: TaskSpawner<BoxTask<BoxedSpawn<Spawner, A, Task>>> + Send + 'a,
 {
     #[inline]
     fn from(action: Spawn<Spawner, A>) -> Self {
@@ -413,14 +416,14 @@ pub type LocalBoxSyncGuard<'a, Context = (), Output = ()> = LocalBoxGuard<'a, Co
 
 /// Like [`BoxDetachableTask`], without having to be `Send`.
 pub type LocalBoxDetachableTask<'a, Output = ()> =
-    DetachableTask<BoxedSpawner, dyn BoxedTask<Output = Output> + 'a>;
+    DetachableTask<BoxedSpawner, Pin<Box<dyn BoxedTask<Output = Output> + 'a>>>;
 
 impl<'a, Context, Spawner, A, Task> BoxedAction<Context, LocalBoxDetachableTask<'a, Task::Output>>
     for BoxedSpawn<Spawner, A, Task>
 where
     A: Action<Context, Output = Task>,
     Task: Future,
-    Spawner: TaskSpawner<Self>,
+    Spawner: TaskSpawner<BoxTask<Self>>,
     Self: 'a,
 {
     fn fire(self: Box<Self>, context: Context) -> LocalBoxDetachableTask<'a, Task::Output> {
@@ -433,7 +436,7 @@ impl<'a, Context, Spawner, A, Task> From<Spawn<Spawner, A>>
 where
     A: Action<Context, Output = Task> + 'a,
     Task: Future + 'a,
-    Spawner: TaskSpawner<BoxedSpawn<Spawner, A, Task>> + 'a,
+    Spawner: TaskSpawner<BoxTask<BoxedSpawn<Spawner, A, Task>>> + 'a,
 {
     #[inline]
     fn from(action: Spawn<Spawner, A>) -> Self {

@@ -5,12 +5,12 @@ use guarden::guard::boxed::{
     BoxAction, BoxAsyncGuard, BoxDetachableTask, BoxGuard, BoxSyncGuard, BoxedAction,
     LocalBoxAsyncGuard, LocalBoxGuard, LocalBoxSyncGuard,
 };
-use guarden::task::{BoxTask, DetachableTask, TaskSpawner};
+use guarden::task::{DetachableTask, TaskSpawner};
 use std::cell::Cell;
 use std::fmt::Debug;
 use std::future::poll_fn;
 use std::mem::{replace, take};
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
@@ -120,9 +120,10 @@ fn boxing_does_not_change_what_async_guards_do() {
     /// Runs detached tasks to completion.
     struct Finish(Log);
 
-    impl<Task: ?Sized + Future<Output = usize>> TaskSpawner<Task> for Finish {
-        fn accept(self, mut task: BoxTask<Task>) {
+    impl<Task: Future<Output = usize>> TaskSpawner<Task> for Finish {
+        fn accept(self, task: Task) {
             self.0.add("spawned");
+            let mut task = pin!(task);
             while poll_once(task.as_mut()).is_pending() {}
         }
     }
@@ -131,7 +132,7 @@ fn boxing_does_not_change_what_async_guards_do() {
     where
         A: Action<usize, Output = DetachableTask<S, T>> + Debug,
         S: TaskSpawner<T>,
-        T: ?Sized + Future<Output = usize>,
+        T: Future<Output = usize> + Unpin,
     {
         let log = Log::default();
         let new = |step: &str| {
@@ -159,7 +160,7 @@ fn boxing_does_not_change_what_async_guards_do() {
         task.detach();
 
         let task = new("trigger and reclaim").trigger().reclaim();
-        let poll = poll_once(task.expect("task has not finished").as_mut());
+        let poll = poll_once(pin!(task.expect("task has not finished")));
         log.add(format!("{poll:?}"));
 
         let context = new("defuse").defuse();

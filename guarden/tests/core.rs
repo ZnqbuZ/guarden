@@ -86,6 +86,19 @@ fn spawners_can_take_tasks_that_are_not_futures() {
 }
 
 #[test]
+fn tasks_do_not_have_to_be_boxed() {
+    let mut handed_over = None;
+    let mut spawner = |task| handed_over = Some(task);
+    let mut task = DetachableTask::assemble(&mut spawner, ready(1));
+    assert_eq!(poll_once(Pin::new(&mut task)), Poll::Ready(1));
+    drop(task);
+    drop(DetachableTask::assemble(&mut spawner, ready(2)));
+
+    let mut task: Ready<i32> = handed_over.expect("spawner must receive the second future");
+    assert_eq!(poll_once(Pin::new(&mut task)), Poll::Ready(2));
+}
+
+#[test]
 fn macro_spawner_replaces_the_default_spawner() {
     let mut queued = None;
     {

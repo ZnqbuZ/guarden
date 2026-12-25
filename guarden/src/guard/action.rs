@@ -2,7 +2,7 @@
 
 #[cfg(feature = "tokio")]
 use crate::task::DefaultSpawner;
-use crate::task::{DetachableTask, TaskSpawner};
+use crate::task::{BoxTask, DetachableTask, TaskSpawner};
 use core::fmt::{self, Debug};
 
 /// Tokens that tell the two ways to infer a guard action apart.
@@ -111,11 +111,11 @@ impl<Spawner, A> Debug for Spawn<Spawner, A> {
     }
 }
 
-impl<Context, Spawner: TaskSpawner<Task>, A, Task> Action<Context> for Spawn<Spawner, A>
+impl<Context, Spawner: TaskSpawner<BoxTask<Task>>, A, Task> Action<Context> for Spawn<Spawner, A>
 where
     A: Action<Context, Output = Task>,
 {
-    type Output = DetachableTask<Spawner, Task>;
+    type Output = DetachableTask<Spawner, BoxTask<Task>>;
 
     #[inline]
     fn fire(self, context: Context) -> Self::Output {
@@ -160,7 +160,7 @@ where
 impl<Context, F, Task: Future> Infer<mode::Async, Context> for F
 where
     F: FnOnce(Context) -> Task,
-    DefaultSpawner: TaskSpawner<Task>,
+    DefaultSpawner: TaskSpawner<BoxTask<Task>>,
 {
     type Action = Spawn<DefaultSpawner, F>;
 

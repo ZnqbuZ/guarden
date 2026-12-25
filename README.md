@@ -241,7 +241,7 @@ detached task.
 | API | Without `tokio` | With `tokio` (default) |
 | --- | --- | --- |
 | Synchronous guards and macros | Available | Available |
-| `DetachableTask::new(spawner, future)` / `assemble(spawner, boxed_future)` | Explicit spawner | Explicit spawner |
+| `DetachableTask::new(spawner, future)` / `assemble(spawner, task)` | Explicit spawner | Explicit spawner |
 | `ContextGuard::with_spawner(context, spawner, closure)` | Explicit spawner | Explicit spawner |
 | Async macro bodies with `spawner(expr)` | Explicit spawner | Explicit spawner |
 | Async macro bodies without `spawner(expr)` / `DetachableTask::from(future)` | Not available | `DefaultSpawner` |
