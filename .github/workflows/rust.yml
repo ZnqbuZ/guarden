@@ -49,3 +49,27 @@ jobs:
       run: |
         cargo test --workspace
         cargo test -p guarden --no-default-features
+
+  miri:
+
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions-rust-lang/setup-rust-toolchain@v1
+      with:
+        toolchain: nightly
+        components: miri, rust-src
+        # New warnings of a nightly compiler are no reason to fail.
+        rustflags: ""
+    - uses: taiki-e/install-action@v2
+      with:
+        tool: cargo-hack
+    # In Miri, programs that use the crate get another version of its pointers, and so do the
+    # integration tests. Only the unit tests run the real one. See guarden/src/task/pinned.rs.
+    - name: Run the unit tests in Miri
+      run: cargo hack miri test -p guarden --feature-powerset --lib
+    - name: Run the integration tests in Miri
+      run: cargo hack miri test -p guarden --feature-powerset --test '*'
+      env:
+        MIRIFLAGS: -Zmiri-strict-provenance
