@@ -4,7 +4,7 @@ pub mod action;
 pub mod boxed;
 
 use crate::task::TaskSpawner;
-use action::{Action, Infer, Spawn};
+use action::{Action, Exclusive, Infer, Spawn};
 use core::fmt::{self, Debug};
 use core::mem::ManuallyDrop;
 use core::ops::{Deref, DerefMut};
@@ -19,10 +19,13 @@ use core::ptr;
 ///
 /// Its type contains the closure, so you cannot write it in a struct field or as a return
 /// type. The module [`boxed`] shows how to do that.
+///
+/// A guard is `Sync` if its context is. The action does not matter, because nobody can reach it
+/// without owning the guard.
 #[must_use = "if you don't bind a guard to a variable, its action executes immediately (e.g., `let _g = guard!(...);`)"]
 pub struct ContextGuard<Context, A: Action<Context>> {
     context: ManuallyDrop<Context>,
-    action: ManuallyDrop<A>,
+    action: ManuallyDrop<Exclusive<A>>,
 }
 
 impl<Context, A: Action<Context>> ContextGuard<Context, A> {
@@ -56,7 +59,7 @@ impl<Context, A: Action<Context>> ContextGuard<Context, A> {
     pub fn assemble(context: Context, action: A) -> Self {
         Self {
             context: ManuallyDrop::new(context),
-            action: ManuallyDrop::new(action),
+            action: ManuallyDrop::new(Exclusive::new(action)),
         }
     }
 
@@ -70,7 +73,7 @@ impl<Context, A: Action<Context>> ContextGuard<Context, A> {
         unsafe {
             let context = ManuallyDrop::take(&mut this.context);
             let action = ManuallyDrop::take(&mut this.action);
-            (context, action)
+            (context, action.take())
         }
     }
 

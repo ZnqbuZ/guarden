@@ -569,7 +569,7 @@ mod tests {
     use alloc::string::String;
     use alloc::sync::Arc;
     use alloc::vec::Vec;
-    use core::cell::Cell;
+    use core::cell::{Cell, RefCell};
     use core::sync::atomic::{AtomicUsize, Ordering};
     use core::time::Duration;
 
@@ -884,7 +884,10 @@ mod tests {
     #[test]
     fn test_thread_safety() {
         use crate::guard::ContextGuard;
-        use crate::guard::boxed::{BoxAsyncGuard, BoxSyncGuard};
+        use crate::guard::boxed::{
+            BoxAsyncGuard, BoxSyncGuard, LocalBoxAsyncGuard, LocalBoxSyncGuard,
+        };
+        use alloc::rc::Rc;
 
         fn assert_send<T: Send>() {}
         fn assert_sync<T: Sync>() {}
@@ -900,6 +903,29 @@ mod tests {
         // Boxed Async
         assert_send::<BoxAsyncGuard<'static, String, ()>>();
         assert_sync::<BoxAsyncGuard<'static, String, ()>>();
+
+        // Local guards stay on their thread, but others may look at the context.
+        assert_sync::<LocalBoxSyncGuard<'static, String, Rc<()>>>();
+        assert_sync::<LocalBoxAsyncGuard<'static, String, Rc<()>>>();
+    }
+
+    #[test]
+    fn guards_can_be_shared_whatever_their_bodies_own() {
+        let log = RefCell::new(Vec::new());
+        let guard = crate::guard!(move [name = String::from("db")] sync {
+            log.borrow_mut().push(name);
+            log
+        });
+
+        let share = |name: &(dyn Sync + Fn() -> usize)| {
+            std::thread::scope(|scope| scope.spawn(name).join().unwrap())
+        };
+        assert_eq!(share(&|| guard.len()), 2);
+        let guard = guard.boxed();
+        assert_eq!(share(&|| guard.len()), 2);
+        let guard = guard.boxed_local();
+        assert_eq!(share(&|| guard.len()), 2);
+        assert_eq!(guard.trigger().into_inner(), ["db"]);
     }
 }
 

@@ -38,6 +38,25 @@ where
     }
 }
 
+/// Holds an action, which can only be taken out by value.
+pub(super) struct Exclusive<T>(T);
+
+// SAFETY: `&Exclusive<T>` gives no access to the `T`, so sharing it between threads never shares
+// what is inside.
+unsafe impl<T> Sync for Exclusive<T> {}
+
+impl<T> Exclusive<T> {
+    #[inline]
+    pub fn new(value: T) -> Self {
+        Self(value)
+    }
+
+    #[inline]
+    pub fn take(self) -> T {
+        self.0
+    }
+}
+
 /// The action of an async guard: it fires another action and wraps the resulting task in a
 /// [`DetachableTask`] with a spawner.
 pub struct Spawn<Spawner, A> {

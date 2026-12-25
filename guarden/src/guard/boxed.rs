@@ -29,7 +29,7 @@
 //! their types start with `Local`, as in [`LocalBoxSyncGuard`].
 
 use crate::guard::ContextGuard;
-use crate::guard::action::{Action, Spawn};
+use crate::guard::action::{Action, Exclusive, Spawn};
 use crate::task::{BoxTask, DetachableTask, TaskSpawner};
 use alloc::boxed::Box;
 use core::fmt::{self, Debug};
@@ -132,17 +132,15 @@ pub trait BoxedAction<Context, Output> {
 }
 
 /// A boxed, type-erased action.
-pub struct BoxAction<'a, Context, Output>(Box<dyn BoxedAction<Context, Output> + Send + 'a>);
-
-// SAFETY: `&BoxAction` gives no access to the action, which is only reached by value, so
-// sharing a `BoxAction` between threads never shares its contents.
-unsafe impl<Context, Output> Sync for BoxAction<'_, Context, Output> {}
+pub struct BoxAction<'a, Context, Output>(
+    Exclusive<Box<dyn BoxedAction<Context, Output> + Send + 'a>>,
+);
 
 impl<'a, Context, Output> BoxAction<'a, Context, Output> {
     /// Boxes a closure or another [`BoxedAction`].
     #[inline]
     pub fn new(action: impl BoxedAction<Context, Output> + Send + 'a) -> Self {
-        Self(Box::new(action))
+        Self(Exclusive::new(Box::new(action)))
     }
 }
 
@@ -157,7 +155,7 @@ impl<Context, Output> Action<Context> for BoxAction<'_, Context, Output> {
 
     #[inline]
     fn fire(self, context: Context) -> Self::Output {
-        self.0.fire(context)
+        self.0.take().fire(context)
     }
 }
 
@@ -357,13 +355,15 @@ pub type BoxAsyncGuard<'a, Context = (), Output = ()> =
 // region Local
 
 /// Like [`BoxAction`], without having to be `Send`.
-pub struct LocalBoxAction<'a, Context, Output>(Box<dyn BoxedAction<Context, Output> + 'a>);
+pub struct LocalBoxAction<'a, Context, Output>(
+    Exclusive<Box<dyn BoxedAction<Context, Output> + 'a>>,
+);
 
 impl<'a, Context, Output> LocalBoxAction<'a, Context, Output> {
     /// Boxes a closure or another [`BoxedAction`].
     #[inline]
     pub fn new(action: impl BoxedAction<Context, Output> + 'a) -> Self {
-        Self(Box::new(action))
+        Self(Exclusive::new(Box::new(action)))
     }
 }
 
@@ -378,7 +378,7 @@ impl<Context, Output> Action<Context> for LocalBoxAction<'_, Context, Output> {
 
     #[inline]
     fn fire(self, context: Context) -> Self::Output {
-        self.0.fire(context)
+        self.0.take().fire(context)
     }
 }
 
@@ -404,7 +404,7 @@ impl<'a, Context, Output> From<BoxAction<'a, Context, Output>>
 {
     #[inline]
     fn from(action: BoxAction<'a, Context, Output>) -> Self {
-        Self(action.0)
+        Self(Exclusive::new(action.0.take()))
     }
 }
 
