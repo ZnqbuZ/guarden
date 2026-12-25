@@ -11,7 +11,7 @@ pub(super) mod kw {
 
     custom_keyword!(export);
     custom_keyword!(all);
-    custom_keyword!(wrapped);
+    custom_keyword!(none);
 
     custom_keyword!(spawner);
 
@@ -49,9 +49,10 @@ impl Parse for Mode {
     }
 }
 
+/// Which captures are accessible by name after the statement.
 pub(super) enum Export {
     All,
-    Wrapped,
+    None,
     Default,
 }
 
@@ -60,7 +61,7 @@ impl Parse for Export {
         kw::parse! {
             input;
             all => Self::All,
-            wrapped => Self::Wrapped,
+            none => Self::None,
         }
     }
 }
@@ -70,7 +71,7 @@ impl Export {
     pub(super) fn includes(&self, capture: &Capture) -> bool {
         match self {
             Self::All => true,
-            Self::Wrapped => false,
+            Self::None => false,
             Self::Default => !matches!(capture.source, Source::Init(_)),
         }
     }

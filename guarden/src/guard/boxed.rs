@@ -21,7 +21,7 @@
 //! you do not need that, leave out the brackets and let the body take its variables with
 //! `move`: this results in the shortest types.
 //!
-//! With `export(wrapped)`, the captures have a type without a name as well. Capture a struct
+//! With `struct [a, b]`, the captures have a type without a name as well. Capture a struct
 //! of your own instead: `guard!([state = State { a, b }] { ... })` is a
 //! `BoxSyncGuard<'static, State>`, and you can access its fields as `guard.a` in the same way.
 //!

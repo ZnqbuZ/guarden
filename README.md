@@ -38,7 +38,7 @@ use guarden::guard;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
-    let mut work = guard!(export(wrapped) => [mut message = String::from("Hello")] async move {
+    let mut work = guard!(struct [mut message = String::from("Hello")] async move {
         tokio::task::yield_now().await;
         println!("{message}");
     });
@@ -104,13 +104,12 @@ assert_eq!(events, ["working", "scope exited"]);
 
 ## Control cleanup and captured values
 
-Use `export(wrapped)` to access captures as fields without introducing new local
-bindings:
+Write `struct` in front of the captures to access them as fields of the guard:
 
 ```rust
 use guarden::guard;
 
-let mut cleanup = guard!(export(wrapped) => [
+let mut cleanup = guard!(struct [
     mut message = String::from("Hello")
 ] {
     message.push_str(" world!");
@@ -123,7 +122,7 @@ cleanup.trigger(); // Runs now and consumes the guard.
 ```
 
 When cleanup is no longer needed, `.defuse()` skips the action and returns the
-captured context. With one capture and no `export(wrapped)`, this is the value itself:
+captured context. With one capture and no `struct`, this is the value itself:
 
 ```rust
 use guarden::guard;
@@ -314,24 +313,25 @@ For `guarded!` and `defer!`, export modes control access from the surrounding sc
 | --- | --- |
 | Default | Shorthand captures such as `[value, mut state, &config, &mut log]` shadow the original names with `&T` or `&mut T`; initialized captures stay private |
 | `export(all)` | All captures, including initialized ones, are exposed as references under their capture names |
-| `export(wrapped)` | Access captures as fields on a named guard; no local names are exported |
+| `export(none)` | No local names are exported; access the captures through a named guard |
 
 Captures are moved into the guard, except for `&value` and `&mut value`, which borrow:
 you own the value again once the guard is gone. Write `[state = &mut state]` to borrow
-without shadowing the name. `export(wrapped)` changes how you access the context; it
-still transfers ownership of captures into the guard.
+without shadowing the name.
+
+The guard keeps its captures in a tuple, in the order in which they are written. With
+`struct [a, b]`, they are the fields of a struct instead: `guard.a` and `guard.b`.
 
 Options go to the left of `=>`, in any order, followed by the name of the guard:
 
 ```text
-guarded!(export(...) spawner(...) [mut] name => move [captures] body);
-guard!(export(wrapped) spawner(...) => move [captures] body)
+guarded!(export(...) spawner(...) [mut] name => move struct [captures] body);
+guard!(spawner(...) => move struct [captures] body)
 ```
 
 Everything before `body` is optional. Without options and name, leave out the `=>` as
 well. The brackets around `mut` above denote optional syntax; `[captures]` is the
-literal capture list. `guard!` returns a value, so it takes no name and only accepts
-`export(wrapped)` as an explicit export mode.
+literal capture list. `guard!` returns a value, so it takes no name and exports nothing.
 
 The body is sync if it evaluates to `()`, and async if it evaluates to a future, such
 as an `async { ... }` block. Write a `sync { ... }` block to return any other value

@@ -18,6 +18,8 @@ pub(super) struct Input {
     pub(super) move_token: Option<Token![move]>,
     /// Where the captures start, or the body if there are none.
     pub(super) span: Span,
+    /// The captures are the fields of a struct instead of a tuple.
+    pub(super) struct_token: Option<Token![struct]>,
     pub(super) captures: Vec<Capture>,
     /// The body is a `sync` block.
     pub(super) sync_token: Option<kw::sync>,
@@ -35,25 +37,22 @@ impl Parse for Input {
         let (mut export, mut spawner) = (None, None);
         if arrow(input)? {
             while !input.peek(Token![=>]) {
-                if input.peek(kw::export) && input.peek2(Paren) {
-                    let name = set(input, &mut export)?;
-                    if matches!(mode, Mode::Expr) && !matches!(export, Some(Export::Wrapped)) {
-                        return Err(Error::new_spanned(
-                            name,
-                            "only `export(wrapped)` is allowed in expression mode",
-                        ));
-                    }
-                } else if input.peek(kw::spawner) && input.peek2(Paren) {
+                if input.peek(kw::spawner) && input.peek2(Paren) {
                     set(input, &mut spawner)?;
-                } else if let Mode::Stmt(mut_token, guard) = &mut mode {
-                    *mut_token = input.parse()?;
-                    *guard = input.parse()?;
-                    break;
-                } else {
-                    return Err(input.error(
-                        "expected `export(wrapped)` or `spawner(...)`: guards have no name in expression mode",
-                    ));
+                    continue;
                 }
+                let Mode::Stmt(mut_token, guard) = &mut mode else {
+                    return Err(input.error(
+                        "expected `spawner(...)`: guards have no name and export nothing in expression mode",
+                    ));
+                };
+                if input.peek(kw::export) && input.peek2(Paren) {
+                    set(input, &mut export)?;
+                    continue;
+                }
+                *mut_token = input.parse()?;
+                *guard = input.parse()?;
+                break;
             }
             input.parse::<Token![=>]>()?;
         }
@@ -69,6 +68,11 @@ impl Parse for Input {
         if input.peek(Ident) && proc_macro::is_available() {
             span = span.unwrap().start().into();
         }
+        let struct_token = if input.peek(Token![struct]) && input.peek2(Bracket) {
+            input.parse()?
+        } else {
+            None
+        };
         let captures = if input.peek(Bracket) {
             let captures;
             bracketed!(captures in input);
@@ -103,6 +107,7 @@ impl Parse for Input {
             spawner,
             move_token,
             span,
+            struct_token,
             captures,
             sync_token,
             body,
@@ -121,15 +126,15 @@ fn arrow(input: ParseStream<'_>) -> Result<bool> {
     Ok(!rest.is_empty())
 }
 
-/// Sets `option` to the value of `name(value)`, and returns the name.
-fn set<T: Parse>(input: ParseStream<'_>, option: &mut Option<T>) -> Result<Ident> {
-    let name = input.parse()?;
+/// Sets `option` to the value of `name(value)`.
+fn set<T: Parse>(input: ParseStream<'_>, option: &mut Option<T>) -> Result<()> {
+    let name = input.parse::<Ident>()?;
     let value;
     parenthesized!(value in input);
     if option.replace(value.parse()?).is_some() {
         return Err(Error::new_spanned(name, "this option is already set"));
     }
-    Ok(name)
+    Ok(())
 }
 
 /// The keywords of a body that is a `sync` or an `async` block, such as `async move { ... }`.

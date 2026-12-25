@@ -100,10 +100,10 @@ fn macro_spawner_replaces_the_default_spawner() {
 }
 
 #[test]
-fn macro_spawner_works_with_the_other_options() {
+fn macro_spawner_works_with_everything_else() {
     let suffix = Rc::new(1usize);
     let mut guard = guarden::guard!(
-        export(wrapped) spawner(drop) => move [mut n = 1usize] async move { n + *suffix }
+        spawner(drop) => move struct [mut n = 1usize] async move { n + *suffix }
     );
     guard.n += 40;
 
@@ -142,12 +142,12 @@ fn macro_spawner_lets_temporaries_outlive_an_immediate_trigger() {
 }
 
 #[test]
-fn macro_spawner_treats_wrapped_captures_like_others() {
+fn macro_spawner_treats_the_fields_of_a_struct_like_other_captures() {
     // It is evaluated before they move, and all temporaries outlive an immediate trigger.
     let text = String::from("ab");
     let len = poll_once(Pin::new(
         &mut guarden::guard!(
-            export(wrapped) spawner({ assert_eq!(text, "ab"); drop }) => [
+            spawner({ assert_eq!(text, "ab"); drop }) => struct [
                 text,
                 items = &mut vec![1, 2]
             ] async move { text.len() + items.len() }
@@ -164,10 +164,10 @@ fn macros_keep_the_surrounding_future_send() {
     }
 
     macro_rules! future {
-        ($($options:tt)*) => {
+        ($($prefix:tt)*) => {
             // `Rc` is not `Send`, but it is gone before there is anything to wait for.
             pin!(send(async {
-                guarden::guard!($($options)* [n = Rc::new(41)] {
+                guarden::guard!($($prefix)* [n = Rc::new(41)] {
                     let n = *n;
                     async move { n + 1 }
                 })
@@ -179,11 +179,11 @@ fn macros_keep_the_surrounding_future_send() {
 
     let done = Poll::Ready(42);
     assert_eq!(poll_once(future!(spawner(()) =>)), done);
-    assert_eq!(poll_once(future!(export(wrapped) spawner(()) =>)), done);
+    assert_eq!(poll_once(future!(spawner(()) => struct)), done);
     #[cfg(feature = "tokio")]
     {
         assert_eq!(poll_once(future!()), done);
-        assert_eq!(poll_once(future!(export(wrapped) =>)), done);
+        assert_eq!(poll_once(future!(struct)), done);
     }
 }
 

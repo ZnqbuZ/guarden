@@ -11,7 +11,11 @@ fn parse(body: TokenStream) -> (bool, bool) {
 
 /// The error for `input` in `guard!`.
 fn error(input: TokenStream) -> String {
-    proc(quote!(@guarden expr; #input))
+    reject(quote!(@guarden expr; #input))
+}
+
+fn reject(input: TokenStream) -> String {
+    proc(input)
         .expect_err("the macro must reject this input")
         .to_string()
 }
@@ -35,23 +39,43 @@ fn the_keywords_of_a_block_apply_to_the_guard() {
 #[test]
 fn options_can_only_be_set_once() {
     for input in [
-        quote!(export(wrapped) export(wrapped) => [n] { n; }),
-        quote!(spawner(drop) export(wrapped) spawner(drop) => [n] async move { n }),
+        quote!(export(all) export(none) => [n] { n; }),
+        quote!(spawner(drop) export(all) spawner(drop) => [n] async move { n }),
     ] {
-        assert_eq!(error(input), "this option is already set");
+        assert_eq!(
+            reject(quote!(@guarden stmt; #input)),
+            "this option is already set"
+        );
     }
 }
 
 #[test]
 fn expressions_only_take_options_that_make_sense() {
-    assert_eq!(
-        error(quote!(export(all) => [n] { n; })),
-        "only `export(wrapped)` is allowed in expression mode"
-    );
-    assert_eq!(
-        error(quote!(export(wrapped) name => [n] { n; })),
-        "expected `export(wrapped)` or `spawner(...)`: guards have no name in expression mode"
-    );
+    for input in [
+        quote!(export(all) => [n] { n; }),
+        quote!(spawner(drop) name => [n] async move { n }),
+    ] {
+        assert_eq!(
+            error(input),
+            "expected `spawner(...)`: guards have no name and export nothing in expression mode"
+        );
+    }
+}
+
+#[test]
+fn struct_only_means_something_in_front_of_captures() {
+    let is_struct = |input: &str| {
+        let input: Input = syn::parse_str(&format!("@guarden expr; {input}"))
+            .expect("the macro must accept this input");
+        input.struct_token.is_some()
+    };
+    assert!(is_struct("struct [n] { n; }"));
+    assert!(is_struct("move struct [n] drop(n)"));
+    assert!(is_struct("spawner(drop) => struct [n] async move { n }"));
+
+    // Anywhere else, it belongs to the body.
+    assert!(!is_struct("struct Unit; drop(Unit)"));
+    assert!(!is_struct("[n] struct Unit; drop((n, Unit))"));
 }
 
 #[test]
@@ -82,7 +106,7 @@ fn the_closure_starts_where_the_user_can_write_move() {
         "sync { n }",
         "async { n }",
         "drop(n)",
-        "export(wrapped) => [n] { n; }",
+        "struct [n] { n; }",
         "spawner(drop) => [n] async { n }",
     ] {
         let mut input = format!("@guarden expr; {input}");

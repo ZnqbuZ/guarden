@@ -101,13 +101,13 @@ pub mod task;
 ///
 /// #### Options
 ///
-/// > **Syntax Order:** `export(...) spawner(...) mut guard => move [ ... captures ... ] body`.
+/// > **Syntax Order:** `export(...) spawner(...) mut guard => move struct [ ... captures ... ] body`.
 /// > Options go to the left of `=>`, in any order, followed by the name of the guard. Without options and
 /// > name, leave out the `=>` as well.
 ///
-/// * `export(all)` | `export(wrapped)` (**Optional**): Controls which captured variables are re-exported (made accessible) to the surrounding scope after the macro invocation.
+/// * `export(all)` | `export(none)` (**Optional**): Controls which captured variables are re-exported (made accessible) to the surrounding scope after the macro invocation.
 ///   * `export(all)`: Re-exports all captured variables, including explicitly initialized ones (e.g., `a = a.clone()`). **Note: This may shadow existing local variables in the outer scope.**
-///   * `export(wrapped)`: Wraps all captured variables in a local struct, which can be accessed via `Deref`/`DerefMut` of the guard. No bindings are exported to the outer scope.
+///   * `export(none)`: Re-exports nothing. The captured variables can still be accessed via `Deref`/`DerefMut` of a named guard.
 ///   * **Default** (when omitted): Only shorthand captures (those without `= expr`) are re-exported.
 ///
 ///   > **⚠️ WARNING on Implicit Export Shadowing:**
@@ -116,11 +116,12 @@ pub mod task;
 ///   > the original bindings. This alters their type and ownership semantics. If you need to preserve
 ///   > original ownership, capture by reference (`&a` or `&mut a`): the name is shadowed in the same way, but
 ///   > the value itself is only borrowed. To avoid the shadowing, initialize the capture explicitly
-///   > (`a = &mut a`) or use `export(wrapped)`.
+///   > (`a = &mut a`) or use `export(none)`.
 ///
 /// * `spawner(expr)` (**Optional**): Detaches an async guard to this [`TaskSpawner`](task::TaskSpawner) instead of the default one. Required if the `tokio` feature is off, which leaves no default. It can be a closure that takes the pinned future. The future only has to meet the bounds of the given spawner: with `tokio::task::spawn_local`, for example, it does not have to be `Send`. Cannot be combined with a `sync` block.
 /// * `[mut] guard` (**Optional**): The name of the variable to which the guard will be bound. Can be prefixed with `mut` to allow mutable access to the guard. If omitted, a default hidden variable is used, and the guard will be automatically triggered at the end of the current scope.
 /// * `move` (**Optional**): Forces the underlying closure to take ownership of the captured variables. Implied by a body that is an `async move` or `sync move` block.
+/// * `struct` (**Optional**): Makes the captured variables the fields of a local struct instead of a tuple. With `struct [a, b]`, they can be accessed as `guard.a` and `guard.b` via `Deref`/`DerefMut` of the guard.
 /// * `[ ... captures ... ]` (**Optional**): A comma-separated list of context variables to capture and make available within the guard. Supports:
 ///   * `mut arg = expr` (Mutable initialization)
 ///   * `arg = expr` (Immutable initialization)
@@ -312,7 +313,7 @@ pub mod task;
 /// assert_eq!(sink.load(Ordering::SeqCst), 14); // 10 + 4
 /// ```
 ///
-/// #### Wrapped captures accessed via mutable guard
+/// #### Captures as the fields of a mutable guard
 /// ```rust
 /// # use guarden::guarded;
 /// # use std::sync::atomic::{AtomicUsize, Ordering};
@@ -320,7 +321,7 @@ pub mod task;
 /// let sink = Arc::new(AtomicUsize::new(0));
 /// {
 ///     guarded! {
-///         export(wrapped) mut guard => [
+///         mut guard => struct [
 ///             mut a = 5usize,
 ///             b = 4usize,
 ///             sink = sink.clone()
@@ -400,12 +401,12 @@ macro_rules! guarded {
 ///
 /// #### Options
 ///
-/// > **Syntax Order:** `export(wrapped) spawner(...) => move [ ... captures ... ] body`.
-/// > Options go to the left of `=>`, in any order. Without options, leave out the `=>` as well.
+/// > **Syntax Order:** `spawner(...) => move struct [ ... captures ... ] body`.
+/// > Without a spawner, leave out the `=>` as well.
 ///
-/// * `export(wrapped)` (**Optional**): Wraps all captured variables in a local struct, which can be accessed via `Deref`/`DerefMut` of the guard.
 /// * `spawner(expr)` (**Optional**): Detaches an async guard to this [`TaskSpawner`](task::TaskSpawner) instead of the default one. Required if the `tokio` feature is off, which leaves no default. It can be a closure that takes the pinned future. The future only has to meet the bounds of the given spawner: with `tokio::task::spawn_local`, for example, it does not have to be `Send`. Cannot be combined with a `sync` block.
 /// * `move` (**Optional**): Forces the underlying closure to take ownership of the captured variables. Implied by a body that is an `async move` or `sync move` block.
+/// * `struct` (**Optional**): Makes the captured variables the fields of a local struct instead of a tuple. With `struct [a, b]`, they can be accessed as `guard.a` and `guard.b` via `Deref`/`DerefMut` of the guard.
 /// * `[ ... captures ... ]` (**Optional**): A comma-separated list of context variables to capture and make available within the guard. Supports:
 ///   * `mut arg = expr` (Mutable initialization)
 ///   * `arg = expr` (Immutable initialization)
@@ -519,13 +520,13 @@ macro_rules! guarded {
 /// assert_eq!(sink.load(Ordering::SeqCst), 2);
 /// ```
 ///
-/// #### Wrapped captures returned as expression
+/// #### Captures as the fields of the guard
 /// ```rust
 /// # use guarden::guard;
 /// # use std::sync::atomic::{AtomicUsize, Ordering};
 /// # use std::sync::Arc;
 /// let sink = Arc::new(AtomicUsize::new(0));
-/// let mut guard = guard!(export(wrapped) => [
+/// let mut guard = guard!(struct [
 ///     mut text = String::from("a"),
 ///     sink = sink.clone()
 /// ] {
@@ -622,8 +623,8 @@ mod tests {
     }
 
     #[test]
-    fn explicit_sync_infers_wrapped_capture_types() {
-        let mut guard = crate::guard!(export(wrapped) => [mut text = String::from("a")] sync {
+    fn explicit_sync_infers_the_types_of_fields() {
+        let mut guard = crate::guard!(struct [mut text = String::from("a")] sync {
             text.push('c');
             text
         });
@@ -663,7 +664,9 @@ mod tests {
         }
         assert_eq!(total, 111);
         {
-            crate::guarded!(export(wrapped) mut guard => [&step, &mut total] { *total += *step; });
+            crate::guarded!(export(none) mut guard => struct [&step, &mut total] {
+                *total += *step;
+            });
             *guard.total = *guard.step;
         }
         assert_eq!(total, 20);
@@ -681,6 +684,52 @@ mod tests {
     }
 
     #[test]
+    fn fields_are_exported_like_other_captures() {
+        let step = 10;
+        let mut total = 0;
+        let name = String::from("a");
+        {
+            crate::guarded!(guard => struct [&step, &mut total, name, mut extra = 5] {
+                assert_eq!(name, "a");
+                *total += step + extra;
+            });
+            // Plain references, as from a tuple. `extra` is private to the guard.
+            let _: &i32 = step;
+            let _: &mut i32 = total;
+            let _: &String = name;
+            *total += 1;
+            guard.extra += 100;
+        }
+        assert_eq!(total, 116);
+        {
+            crate::guarded!(export(all) struct_guard => struct [&mut total, mut extra = 5, last = 7] {
+                *total += extra + last;
+            });
+            *extra += *last;
+            *total = 0;
+            assert_eq!(*struct_guard.total, 0);
+        }
+        assert_eq!(total, 19);
+    }
+
+    #[test]
+    fn export_none_leaves_the_names_alone() {
+        let mut total = 1;
+        let step = 2;
+        {
+            crate::guarded!(export(none) guard => [total = &mut total, step] *total += step);
+            // Still the `i32` from outside.
+            assert_eq!(step + 1, 3);
+            assert_eq!(*guard.0, 1);
+        }
+        {
+            crate::defer!(export(none) => struct [&mut total, step] *total += step);
+            assert_eq!(step + 1, 3);
+        }
+        assert_eq!(total, 5);
+    }
+
+    #[test]
     fn temporaries_in_initializers_outlive_an_immediate_trigger() {
         let len = crate::guard!([items = &mut vec![1, 2]] sync {
             items.push(3);
@@ -689,7 +738,7 @@ mod tests {
         .trigger();
         assert_eq!(len, 3);
 
-        let len = crate::guard!(export(wrapped) => [items = &mut vec![1, 2]] sync {
+        let len = crate::guard!(struct [items = &mut vec![1, 2]] sync {
             items.push(3);
             items.len()
         })
@@ -699,21 +748,21 @@ mod tests {
 
     #[test]
     #[deny(unused_mut)]
-    fn wrapped_mut_captures_do_not_warn() {
+    fn mut_fields_do_not_warn() {
         // `mut` marks a capture as editable from outside; a body that only reads it is fine.
-        let mut guard = crate::guard!(export(wrapped) => [mut n = 1usize] { assert_eq!(n, 2); });
+        let mut guard = crate::guard!(struct [mut n = 1usize] { assert_eq!(n, 2); });
         guard.n += 1;
         guard.trigger();
 
-        crate::guarded!(export(wrapped) mut guard => [mut n = 1usize] { assert_eq!(n, 2); });
+        crate::guarded!(mut guard => struct [mut n = 1usize] { assert_eq!(n, 2); });
         guard.n += 1;
     }
 
     #[test]
     #[deny(clippy::redundant_field_names)]
-    fn wrapped_shorthand_captures_do_not_warn() {
+    fn shorthand_fields_do_not_warn() {
         let n = 1usize;
-        crate::guard!(export(wrapped) => [n] { assert_eq!(n, 1); }).trigger();
+        crate::guard!(struct [n] { assert_eq!(n, 1); }).trigger();
     }
 
     #[test]
@@ -721,7 +770,7 @@ mod tests {
     fn single_expression_block_does_not_warn() {
         assert_eq!(crate::guard!([n = 1usize] sync { n + 1 }).trigger(), 2);
         assert_eq!(
-            crate::guard!(export(wrapped) => [n = 1usize] sync { n + 1 }).trigger(),
+            crate::guard!(struct [n = 1usize] sync { n + 1 }).trigger(),
             2
         );
     }

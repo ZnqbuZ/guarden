@@ -4,7 +4,7 @@ use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote, quote_spanned};
 use syn::Token;
 
-use super::args::{Capture, Export, Mode};
+use super::args::{Capture, Mode};
 use super::input::Input;
 
 impl Input {
@@ -20,23 +20,38 @@ impl Input {
             .iter()
             .any(|capture| self.export.includes(capture) && capture.mut_token.is_some());
         let mut_token = mut_token.or_else(|| exports_mut.then(<Token![mut]>::default));
-        let guard = quote!(let #mut_token #name = #guard;);
-        if matches!(self.export, Export::Wrapped) {
-            return guard;
-        }
-
-        let exports = self.captures.iter().map(|capture| {
-            if self.export.includes(capture) {
-                capture.export()
-            } else {
-                quote!(_)
+        let exports = if self.struct_token.is_some() {
+            let (patterns, fields): (Vec<_>, Vec<_>) = self
+                .captures
+                .iter()
+                .filter(|capture| self.export.includes(capture))
+                .map(|capture| (capture.export(), &capture.ident))
+                .unzip();
+            let borrow = exports_mut.then(<Token![mut]>::default);
+            // The struct has no name here, so take the fields one by one from a single borrow.
+            quote! {
+                let __context = &#borrow *#name;
+                #(
+                    #[allow(unused_variables, clippy::toplevel_ref_arg)]
+                    let #patterns = __context.#fields;
+                )*
             }
-        });
+        } else {
+            let patterns = self.captures.iter().map(|capture| {
+                if self.export.includes(capture) {
+                    capture.export()
+                } else {
+                    quote!(_)
+                }
+            });
+            quote! {
+                #[allow(unused_parens, unused_variables, clippy::toplevel_ref_arg)]
+                let (#(#patterns),*) = *#name;
+            }
+        };
         quote! {
-            #guard
-
-            #[allow(unused_parens, unused_variables, clippy::toplevel_ref_arg)]
-            let (#(#exports),*) = *#name;
+            let #mut_token #name = #guard;
+            #exports
         }
     }
 
@@ -48,7 +63,7 @@ impl Input {
         // which is NOT a tuple but a parenthesized scalar expression.
         let inits = self.captures.iter().map(Capture::init);
         let vars = self.captures.iter().map(Capture::var);
-        let (definition, context, pattern) = if matches!(self.export, Export::Wrapped) {
+        let (definition, context, pattern) = if self.struct_token.is_some() {
             let fields = self
                 .captures
                 .iter()
