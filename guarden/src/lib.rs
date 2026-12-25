@@ -13,19 +13,25 @@
 //!
 //! With the default `tokio` feature, async macro bodies and
 //! `DetachableTask::from(future)` use Tokio for background detachment.
-//! Without it, the library uses `no_std` + `alloc` and defaults to the `()`
-//! spawner, which drops detached tasks. Async tasks still execute inline while
-//! awaited. The `()` spawner is available in both configurations.
-//! Choose a custom [`task::TaskSpawner`] through the option `spawner(...)` of the
-//! macros, [`task::DetachableTask::new`], or [`guard::ContextGuard::with_spawner`]
-//! to use another executor.
+//! Without it, the library uses `no_std` + `alloc`, and async guards and tasks have to
+//! name their spawner, because there is no default.
+//!
+//! Choose a [`task::TaskSpawner`] through the option `spawner(...)` of the macros,
+//! [`task::DetachableTask::new`], or [`guard::ContextGuard::with_spawner`]. It can hand
+//! detached tasks to another executor. The `()` spawner drops them, which is enough if you
+//! always await your tasks: awaiting polls them inline.
 //!
 //! ### ⚠️ Critical Usage Note: Diverging Expressions
 //!
 //! Do not use "naked" diverging expressions—such as `panic!`, `todo!`, or `loop {}`—as
 //! the sole content of a sync guard closure. This prevents the compiler from
 //! distinguishing between synchronous and asynchronous implementations, leading to
-//! a type inference error (E0277).
+//! a type inference error (E0277):
+//!
+//! ```rust,compile_fail,E0277
+//! # use guarden::guard;
+//! let guard = guard!({ panic!("critical failure") });
+//! ```
 //!
 //! ### Technical Context
 //!
@@ -49,8 +55,6 @@
 //! ```
 
 #![cfg_attr(not(feature = "tokio"), no_std)]
-// The default spawner is `()` without Tokio.
-#![cfg_attr(not(feature = "tokio"), allow(clippy::unit_arg))]
 
 extern crate alloc;
 
@@ -111,7 +115,7 @@ pub mod task;
 ///   > the value itself is only borrowed. To avoid the shadowing, initialize the capture explicitly
 ///   > (`a = &mut a`) or use `export(wrapped)`.
 ///
-/// * `spawner(expr)` (**Optional**): Detaches an async guard to this [`TaskSpawner`](task::TaskSpawner) instead of the default one. It can be a closure that takes the pinned future. The future only has to meet the bounds of the given spawner: with `tokio::task::spawn_local`, for example, it does not have to be `Send`. Cannot be combined with a `sync` block.
+/// * `spawner(expr)` (**Optional**): Detaches an async guard to this [`TaskSpawner`](task::TaskSpawner) instead of the default one. Required if the `tokio` feature is off, which leaves no default. It can be a closure that takes the pinned future. The future only has to meet the bounds of the given spawner: with `tokio::task::spawn_local`, for example, it does not have to be `Send`. Cannot be combined with a `sync` block.
 /// * `[mut] guard` (**Optional**): The name of the variable to which the guard will be bound. Can be prefixed with `mut` to allow mutable access to the guard. If omitted, a default hidden variable is used, and the guard will be automatically triggered at the end of the current scope.
 /// * `move` (**Optional**): Forces the underlying closure to take ownership of the captured variables. Implied by a body that is an `async move` or `sync move` block.
 /// * `[ ... captures ... ]` (**Optional**): A comma-separated list of context variables to capture and make available within the guard. Supports:
@@ -397,7 +401,7 @@ macro_rules! guarded {
 /// > Options go to the left of `=>`, in any order. Without options, leave out the `=>` as well.
 ///
 /// * `export(wrapped)` (**Optional**): Wraps all captured variables in a local struct, which can be accessed via `Deref`/`DerefMut` of the guard.
-/// * `spawner(expr)` (**Optional**): Detaches an async guard to this [`TaskSpawner`](task::TaskSpawner) instead of the default one. It can be a closure that takes the pinned future. The future only has to meet the bounds of the given spawner: with `tokio::task::spawn_local`, for example, it does not have to be `Send`. Cannot be combined with a `sync` block.
+/// * `spawner(expr)` (**Optional**): Detaches an async guard to this [`TaskSpawner`](task::TaskSpawner) instead of the default one. Required if the `tokio` feature is off, which leaves no default. It can be a closure that takes the pinned future. The future only has to meet the bounds of the given spawner: with `tokio::task::spawn_local`, for example, it does not have to be `Send`. Cannot be combined with a `sync` block.
 /// * `move` (**Optional**): Forces the underlying closure to take ownership of the captured variables. Implied by a body that is an `async move` or `sync move` block.
 /// * `[ ... captures ... ]` (**Optional**): A comma-separated list of context variables to capture and make available within the guard. Supports:
 ///   * `mut arg = expr` (Mutable initialization)

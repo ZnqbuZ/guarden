@@ -55,9 +55,8 @@ where
     /// well. If they are not, use [`boxed_local`](Self::boxed_local).
     ///
     /// The spawner of an async guard is handed a [`BoxedSpawn`] instead of the original
-    /// future, so it has to accept more than one task type, as
-    /// [`DefaultSpawner`](crate::task::DefaultSpawner) does. A closure only accepts a single
-    /// type and does not qualify.
+    /// future, so it has to accept more than one task type, as all spawners in
+    /// [`task`](crate::task) do. A closure only accepts a single type and does not qualify.
     ///
     /// If the action is a type of your own, implement [`BoxedAction`] for it and use
     /// `guard.map(BoxAction::new)`, or turn it into a closure first:

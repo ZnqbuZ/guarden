@@ -178,28 +178,21 @@ fn macros_keep_the_surrounding_future_send() {
     }
 
     let done = Poll::Ready(42);
-    assert_eq!(poll_once(future!()), done);
     assert_eq!(poll_once(future!(spawner(()) =>)), done);
-    assert_eq!(poll_once(future!(export(wrapped) =>)), done);
     assert_eq!(poll_once(future!(export(wrapped) spawner(()) =>)), done);
+    #[cfg(feature = "tokio")]
+    {
+        assert_eq!(poll_once(future!()), done);
+        assert_eq!(poll_once(future!(export(wrapped) =>)), done);
+    }
 }
 
-#[cfg(not(feature = "tokio"))]
 #[test]
-fn default_async_apis_work_without_tokio() {
-    use guarden::task::DefaultSpawner;
-
-    let _: () = DefaultSpawner::default();
-
-    let mut task = Box::pin(DetachableTask::from(async { 42 }));
-    assert_eq!(poll_once(task.as_mut()), Poll::Ready(42));
-    let mut task = Box::pin(guarden::guard!(async { 42 }).trigger());
-    assert_eq!(poll_once(task.as_mut()), Poll::Ready(42));
-
+fn the_unit_spawner_drops_detached_tasks() {
     let completed = Cell::new(false);
     let token = Rc::new(());
     {
-        guarden::defer!([token = token.clone(), completed = &completed] async move {
+        guarden::defer!(spawner(()) => [token = token.clone(), completed = &completed] async move {
             drop(token);
             completed.set(true);
         });

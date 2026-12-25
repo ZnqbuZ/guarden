@@ -1,6 +1,8 @@
 //! Actions, which define what a guard does when it is triggered or dropped.
 
-use crate::task::{DefaultSpawner, DetachableTask, TaskSpawner};
+#[cfg(feature = "tokio")]
+use crate::task::DefaultSpawner;
+use crate::task::{DetachableTask, TaskSpawner};
 use core::fmt::{self, Debug};
 
 /// Tokens that tell the two ways to infer a guard action apart.
@@ -110,6 +112,12 @@ where
     note = "to discard the value of the body, end it with `;`",
     note = "to return the value from `trigger()`, or if the body never returns, use a `sync` block or `ContextGuard::sync`"
 )]
+#[cfg_attr(
+    not(feature = "tokio"),
+    diagnostic::on_unimplemented(
+        note = "without the feature `tokio`, an async guard needs a spawner: use the option `spawner(...)` or `ContextGuard::with_spawner`"
+    )
+)]
 pub trait Infer<M, Context> {
     type Action: Action<Context>;
     fn infer(self) -> Self::Action;
@@ -129,6 +137,7 @@ where
 }
 
 // Inferred async: wraps in Spawn with DefaultSpawner, closure returns Future
+#[cfg(feature = "tokio")]
 impl<Context, F, Task: Future> Infer<mode::Async, Context> for F
 where
     F: FnOnce(Context) -> Task,
@@ -139,5 +148,31 @@ where
     #[inline]
     fn infer(self) -> Self::Action {
         Spawn::new(DefaultSpawner::default(), self)
+    }
+}
+
+#[cfg(not(feature = "tokio"))]
+mod private {
+    /// Nothing implements this, so an async guard has to name its spawner:
+    ///
+    /// ```compile_fail,E0277
+    /// guarden::guard!(async {});
+    /// ```
+    pub trait Sealed {}
+}
+
+// Without a default spawner, no guard is inferred to be async, so this impl never applies. But if
+// the sync one were alone, rustc would choose it for a body that always diverges, and the same
+// code would stop compiling as soon as another crate enables `tokio`.
+#[cfg(not(feature = "tokio"))]
+impl<Context, F, Task: private::Sealed> Infer<mode::Async, Context> for F
+where
+    F: FnOnce(Context) -> Task,
+{
+    type Action = F;
+
+    #[inline]
+    fn infer(self) -> Self::Action {
+        self
     }
 }

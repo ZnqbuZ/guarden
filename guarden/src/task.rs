@@ -45,9 +45,8 @@ impl<Spawner: TaskSpawner<Task>, Task: ?Sized> Action<DetachableTaskContext<Spaw
 /// losing), the unfinished task is handed to the configured [`TaskSpawner`].
 /// Completion depends on that spawner's policy and its executor remaining available.
 ///
-/// [`From`] uses [`DefaultSpawner`]: Tokio with the `tokio` feature, or the `()`
-/// spawner without it, which drops the unfinished task; awaiting still polls inline. Use
-/// [`new`](Self::new) or [`assemble`](Self::assemble) to choose a spawner explicitly.
+/// With the `tokio` feature, [`From`] uses the `DefaultSpawner`, which hands the task to Tokio.
+/// Use [`new`](Self::new) or [`assemble`](Self::assemble) to choose a spawner explicitly.
 ///
 /// The task can also be polled by reference, for example as `&mut task` in `select!`,
 /// and be awaited, [detached](Self::detach), or [reclaimed](Self::reclaim) afterwards.
@@ -228,16 +227,13 @@ pub mod tokio {
     }
 }
 
-/// Default policy with Tokio: spawn detached tasks on the current runtime.
+/// The spawner of async guards and tasks that do not name one: it spawns detached tasks on the
+/// current runtime. Without Tokio, there is no default.
 #[cfg(feature = "tokio")]
 pub type DefaultSpawner = tokio::TokioHandle;
 
-/// Default policy without Tokio: drop detached tasks without scheduling them.
-#[cfg(not(feature = "tokio"))]
-pub type DefaultSpawner = ();
-
-/// Creates a task with [`DefaultSpawner`]: Tokio when enabled, otherwise
-/// the `()` spawner. Awaiting polls inline in either configuration.
+/// Creates a task with [`DefaultSpawner`]. Awaiting it polls inline.
+#[cfg(feature = "tokio")]
 impl<Task> From<Task> for DetachableTask<DefaultSpawner, Task::IntoFuture>
 where
     Task: IntoFuture,

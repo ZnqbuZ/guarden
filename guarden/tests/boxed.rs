@@ -256,7 +256,7 @@ fn every_kind_of_guard_can_be_boxed_by_generic_code() {
     let sync = guard!([n = 2] sync { n + 1 });
     assert_eq!(erase(sync).trigger(), 3);
 
-    let mut task = erase(guard!([n = 2] async move { n + 1 })).trigger();
+    let mut task = erase(guard!(spawner(()) => [n = 2] async move { n + 1 })).trigger();
     assert_eq!(poll_once(Pin::new(&mut task)), Poll::Ready(3));
 
     let custom = ContextGuard::assemble(2, Double);

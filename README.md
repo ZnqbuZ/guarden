@@ -28,8 +28,8 @@ execute the action, let scope exit trigger it, or cancel it and take your values
   for the action and its future.
 - **Runtime-independent core.** Sync guards and custom-spawner tasks work with
   `no_std` + `alloc`. Tokio supplies the default adapter; other executors plug in
-  through `TaskSpawner`. Without Tokio, the default `()` spawner drops detached
-  tasks; inline execution remains available, but no background work is scheduled.
+  through `TaskSpawner`. Without Tokio, async guards have to name their spawner, so
+  no unfinished work gets lost unnoticed.
 
 For example, change an async guard's state before running it:
 
@@ -245,8 +245,8 @@ detached task.
 | `DetachableTask::new(spawner, future)` / `assemble(spawner, boxed_future)` | Explicit spawner | Explicit spawner |
 | `ContextGuard::with_spawner(context, spawner, closure)` | Explicit spawner | Explicit spawner |
 | Async macro bodies with `spawner(expr)` | Explicit spawner | Explicit spawner |
-| Inferred async macro bodies / `DetachableTask::from(future)` | Await inline; discard unfinished work on detachment | Await inline; spawn unfinished work on detachment |
-| `DefaultSpawner` | Use `()` (drop detached work) | Use `TokioHandle` |
+| Async macro bodies without `spawner(expr)` / `DetachableTask::from(future)` | Not available | `DefaultSpawner` |
+| `DefaultSpawner` | Not available | Use `TokioHandle` |
 | Explicit `()` spawner | Available | Available |
 
 For the `no_std` + `alloc` core:
@@ -255,9 +255,11 @@ For the `no_std` + `alloc` core:
 cargo add guarden --no-default-features
 ```
 
-Async guards and tasks still execute inline while awaited. Without Tokio, the
-default `()` spawner drops a detached task without polling or scheduling it, so
-its unfinished work is cancelled. No fallback-specific warning is emitted.
+Async guards and tasks still execute inline while awaited, but there is no default for
+unfinished work, so an async guard without a spawner is a compile error. If you always
+await your guards, write `guard!(spawner(()) => [captures] async move { ... })`. The `()`
+spawner drops a detached task without polling or scheduling it, which cancels its
+unfinished work.
 
 To continue detached work on another executor, implement
 [`TaskSpawner`](https://docs.rs/guarden/latest/guarden/task/trait.TaskSpawner.html)
@@ -291,8 +293,7 @@ for guards that get boxed, which hand another type of task to the spawner than p
 ones: a closure only accepts a single type.
 
 Explicit spawners do not impose Tokio's `Send + 'static` bounds; your spawner
-determines those requirements. The `From` convenience implementation retains its
-`Send + 'static` bounds in both configurations.
+determines those requirements.
 
 The `()` spawner is available in both configurations. A spawner that continues
 execution after guard detachment must hand the task to something that retains it;
