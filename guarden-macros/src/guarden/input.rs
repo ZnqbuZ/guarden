@@ -57,7 +57,7 @@ impl Parse for Input {
             input.parse::<Token![=>]>()?;
         }
 
-        let move_token: Option<Token![move]> = input.parse()?;
+        let move_token = input.parse::<Option<Token![move]>>()?;
 
         let mut span = input.span();
         // HACK: only here because of a bug in rustc. To find the place for `move`, its
@@ -148,7 +148,7 @@ fn set<T: Parse>(input: ParseStream<'_>, option: &mut Option<T>) -> Result<()> {
 /// What is in the block is up to rustc, which may know syntax that syn does not.
 fn keywords(input: ParseStream<'_>) -> Option<(Option<kw::sync>, Option<Token![move]>)> {
     let body = input.fork();
-    let sync_token: Option<kw::sync> = body.parse().ok()?;
+    let sync_token = body.parse::<Option<kw::sync>>().ok()?;
     if sync_token.is_none() {
         body.parse::<Token![async]>().ok()?;
     }

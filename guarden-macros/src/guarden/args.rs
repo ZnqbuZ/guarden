@@ -127,7 +127,7 @@ impl Capture {
 
 impl Parse for Capture {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
-        let and: Option<Token![&]> = input.parse()?;
+        let and = input.parse::<Option<Token![&]>>()?;
         let mut_token = input.parse()?;
         let ident = input.parse()?;
         let source = if let Some(and) = and {
