@@ -388,11 +388,12 @@ where
     }
 }
 
-/// A zero-sized type that dispatches spawn calls to a dynamically erased task.
+/// The spawner of a [`BoxDetachableTask`], which leaves it to the task to find the real one in its
+/// box.
 #[derive(Debug, Default, Clone, Copy)]
-pub struct BoxedSpawner;
+pub struct BoxSpawner;
 
-impl<Task: ?Sized + BoxedTask> TaskSpawner<Pin<Box<Task>>> for BoxedSpawner {
+impl<Task: ?Sized + BoxedTask> TaskSpawner<Pin<Box<Task>>> for BoxSpawner {
     #[inline]
     fn accept(self, task: Pin<Box<Task>>) {
         task.spawn()
@@ -401,7 +402,7 @@ impl<Task: ?Sized + BoxedTask> TaskSpawner<Pin<Box<Task>>> for BoxedSpawner {
 
 /// The task of a triggered [`BoxAsyncGuard`].
 pub type BoxDetachableTask<'a, Output = ()> =
-    DetachableTask<BoxedSpawner, Pin<Box<dyn BoxedTask<Output = Output> + Send + 'a>>>;
+    DetachableTask<BoxSpawner, Pin<Box<dyn BoxedTask<Output = Output> + Send + 'a>>>;
 
 impl<'a, Context, Spawner, A, Task> BoxedAction<Context, BoxDetachableTask<'a, Task::Output>>
     for ArmedSpawn<Spawner, A, Task>
@@ -412,7 +413,7 @@ where
     FiredSpawn<Spawner, A, Task>: Send + 'a,
 {
     fn fire(self: Box<Self>, context: Context) -> BoxDetachableTask<'a, Task::Output> {
-        DetachableTask::assemble(BoxedSpawner, self.ignite(context))
+        DetachableTask::assemble(BoxSpawner, self.ignite(context))
     }
 }
 
@@ -516,7 +517,7 @@ pub type LocalBoxSyncGuard<'a, Context = (), Output = ()> = LocalBoxGuard<'a, Co
 
 /// Like [`BoxDetachableTask`], without having to be `Send`.
 pub type LocalBoxDetachableTask<'a, Output = ()> =
-    DetachableTask<BoxedSpawner, Pin<Box<dyn BoxedTask<Output = Output> + 'a>>>;
+    DetachableTask<BoxSpawner, Pin<Box<dyn BoxedTask<Output = Output> + 'a>>>;
 
 impl<'a, Context, Spawner, A, Task> BoxedAction<Context, LocalBoxDetachableTask<'a, Task::Output>>
     for ArmedSpawn<Spawner, A, Task>
@@ -527,7 +528,7 @@ where
     FiredSpawn<Spawner, A, Task>: 'a,
 {
     fn fire(self: Box<Self>, context: Context) -> LocalBoxDetachableTask<'a, Task::Output> {
-        DetachableTask::assemble(BoxedSpawner, self.ignite(context))
+        DetachableTask::assemble(BoxSpawner, self.ignite(context))
     }
 }
 
@@ -575,7 +576,7 @@ where
     fn from(action: BoxAction<'a, Context, BoxDetachableTask<'task, Output>>) -> Self {
         Self::new(|context| {
             let task = action.fire(context).reclaim();
-            LocalBoxDetachableTask::assemble(BoxedSpawner, task.expect("task has not finished"))
+            LocalBoxDetachableTask::assemble(BoxSpawner, task.expect("task has not finished"))
         })
     }
 }
