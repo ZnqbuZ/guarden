@@ -54,9 +54,12 @@
 //! }
 //! ```
 
-#![cfg_attr(not(feature = "tokio"), no_std)]
+#![no_std]
 
 extern crate alloc;
+#[cfg(test)]
+#[macro_use]
+extern crate std;
 
 pub mod guard;
 pub mod task;
@@ -563,10 +566,12 @@ pub mod __private {
 #[cfg(all(test, feature = "tokio"))]
 mod tests {
 
+    use alloc::string::String;
     use alloc::sync::Arc;
+    use alloc::vec::Vec;
     use core::cell::Cell;
     use core::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::Duration;
+    use core::time::Duration;
 
     #[test]
     fn init_capture_sync_evaluates_initializer_once() {
@@ -885,16 +890,16 @@ mod tests {
         fn assert_sync<T: Sync>() {}
 
         // Basic Guard
-        assert_send::<ContextGuard<alloc::string::String, fn(alloc::string::String)>>();
-        assert_sync::<ContextGuard<alloc::string::String, fn(alloc::string::String)>>();
+        assert_send::<ContextGuard<String, fn(String)>>();
+        assert_sync::<ContextGuard<String, fn(String)>>();
 
         // Boxed Sync
-        assert_send::<BoxSyncGuard<'static, alloc::string::String, ()>>();
-        assert_sync::<BoxSyncGuard<'static, alloc::string::String, ()>>();
+        assert_send::<BoxSyncGuard<'static, String, ()>>();
+        assert_sync::<BoxSyncGuard<'static, String, ()>>();
 
         // Boxed Async
-        assert_send::<BoxAsyncGuard<'static, alloc::string::String, ()>>();
-        assert_sync::<BoxAsyncGuard<'static, alloc::string::String, ()>>();
+        assert_send::<BoxAsyncGuard<'static, String, ()>>();
+        assert_sync::<BoxAsyncGuard<'static, String, ()>>();
     }
 }
 

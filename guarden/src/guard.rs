@@ -222,9 +222,10 @@ impl<Context: Debug, A: Action<Context>> Debug for ContextGuard<Context, A> {
 mod tests {
     use super::*;
 
+    use alloc::boxed::Box;
     use alloc::sync::Arc;
     use core::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::Duration;
+    use core::time::Duration;
 
     #[test]
     fn sync_disassemble() {
