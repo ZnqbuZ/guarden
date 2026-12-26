@@ -85,6 +85,7 @@ impl<Context, A: Action<Context>> ContextGuard<Context, A> {
     /// recovered by the caller.
     #[inline]
     pub fn defuse(self) -> Context {
+        // Drops the action first. As `self.disassemble().0`, the context would leak if that panics.
         let (context, _) = self.disassemble();
         context
     }

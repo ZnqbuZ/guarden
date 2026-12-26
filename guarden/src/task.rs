@@ -138,7 +138,13 @@ impl<Spawner: TaskSpawner<Task>, Task> DetachableTask<Spawner, Task> {
     /// manually. Returns `None` if the task has already completed.
     #[inline]
     pub fn reclaim(self) -> Option<Task> {
-        self.guard.defuse().map(|context| context.task)
+        self.guard
+            .defuse()
+            .map(|DetachableTaskContext { task, spawner }| {
+                // As `context.task`, the task would leak if this panics.
+                drop(spawner);
+                task
+            })
     }
 }
 

@@ -4,6 +4,7 @@ use guarden::task::pinned::Pinned;
 use guarden::task::{BoxTask, DetachableTask};
 use std::cell::Cell;
 use std::future::{Ready, poll_fn, ready};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::{Pin, pin};
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
@@ -280,5 +281,28 @@ fn the_unit_spawner_drops_detached_tasks() {
         });
     }
     assert!(!completed.get());
+    assert_eq!(Rc::strong_count(&token), 1);
+}
+
+#[test]
+fn what_is_taken_back_does_not_leak_if_dropping_the_rest_panics() {
+    struct Panic;
+
+    impl Drop for Panic {
+        fn drop(&mut self) {
+            panic!("panic during drop");
+        }
+    }
+
+    let token = Rc::new(());
+
+    let action = Panic;
+    let guard = ContextGuard::sync(token.clone(), move |_| drop(action));
+    assert!(catch_unwind(AssertUnwindSafe(|| guard.defuse())).is_err());
+    assert_eq!(Rc::strong_count(&token), 1);
+
+    let spawner = Panic;
+    let task = DetachableTask::new(move |_| drop(spawner), ready(token.clone()));
+    assert!(catch_unwind(AssertUnwindSafe(|| task.reclaim())).is_err());
     assert_eq!(Rc::strong_count(&token), 1);
 }
