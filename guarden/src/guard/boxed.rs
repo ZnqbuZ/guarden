@@ -312,12 +312,14 @@ impl<T, Spawner, A, Task> Block<T, Spawner, A, Task> {
     /// Where the value is: behind a [`Head`], which there always is enough room for if it is a task,
     /// or right behind the spawner. Most tasks contain what their action has captured. If both are
     /// in the same place, nothing has to move.
-    ///
-    /// The compiler sorts what is in a task by alignment. The state of the task is a single byte, so
-    /// it comes last, unless the action has only captured bytes. These leave room for it in front.
     const VALUE: usize = {
-        let state = (align_of::<T>() == 1 && size_of::<T>() < size_of::<Task>()) as usize;
-        let place = offset_of!(Behind<Head<Spawner>, T>, value) + state;
+        let place = {
+            // The compiler sorts what is in a task by alignment. The state of the task is a single
+            // byte, so it comes last, unless the action has only captured bytes. These leave room
+            // for it in front.
+            let state = (align_of::<T>() == 1 && size_of::<T>() < size_of::<Task>()) as usize;
+            offset_of!(Behind<Head<Spawner>, T>, value) + state
+        };
         if place + size_of::<T>() <= size_of::<Self>() {
             place
         } else {

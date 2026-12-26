@@ -31,43 +31,59 @@ impl Parse for Input {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
         input.parse::<Token![@]>()?;
         let krate = input.parse()?;
-        let mut mode = input.parse()?;
-        input.parse::<Token![;]>()?;
+        let (mode, export, spawner) = {
+            let mut mode = input.parse()?;
+            input.parse::<Token![;]>()?;
 
-        let (mut export, mut spawner) = (None, None);
-        if arrow(input)? {
-            while !input.peek(Token![=>]) {
-                if input.peek(kw::spawner) && input.peek2(Paren) {
-                    set(input, &mut spawner)?;
-                    continue;
+            // Whether there is a `=>`, with the options and the name of the guard to its left. No
+            // body has one outside of brackets, so neither side can be mistaken for the other.
+            let arrow = {
+                let rest = input.fork();
+                while !rest.is_empty() && !rest.peek(Token![=>]) {
+                    rest.parse::<TokenTree>()?;
                 }
-                let Mode::Stmt(mut_token, guard) = &mut mode else {
-                    return Err(input.error(
-                        "expected `spawner(...)`: guards have no name and export nothing in expression mode",
-                    ));
-                };
-                if input.peek(kw::export) && input.peek2(Paren) {
-                    set(input, &mut export)?;
-                    continue;
+                !rest.is_empty()
+            };
+            let (mut export, mut spawner) = (None, None);
+            if arrow {
+                while !input.peek(Token![=>]) {
+                    if input.peek(kw::spawner) && input.peek2(Paren) {
+                        set(input, &mut spawner)?;
+                        continue;
+                    }
+                    let Mode::Stmt(mut_token, guard) = &mut mode else {
+                        return Err(input.error(
+                            "expected `spawner(...)`: guards have no name and export nothing in expression mode",
+                        ));
+                    };
+                    if input.peek(kw::export) && input.peek2(Paren) {
+                        set(input, &mut export)?;
+                        continue;
+                    }
+                    *mut_token = input.parse()?;
+                    *guard = input.parse()?;
+                    break;
                 }
-                *mut_token = input.parse()?;
-                *guard = input.parse()?;
-                break;
+                input.parse::<Token![=>]>()?;
             }
-            input.parse::<Token![=>]>()?;
-        }
+            (mode, export.unwrap_or(Export::Default), spawner)
+        };
 
         let move_token = input.parse::<Option<Token![move]>>()?;
 
-        let mut span = input.span();
-        // HACK: only here because of a bug in rustc. To find the place for `move`, its
-        // `report_escaping_closure_capture` checks whether the text at this span starts with
-        // `async`, `gen`, or `static`, but not whether the word ends there. So it would suggest
-        // `guard!(gen moveerate(&x))` for `guard!(generate(&x))`. The empty span in front of a name
-        // has no text. (In unit tests, there is no rustc that could make one.)
-        if input.peek(Ident) && proc_macro::is_available() {
-            span = span.unwrap().start().into();
-        }
+        let span = {
+            let span = input.span();
+            // HACK: only here because of a bug in rustc. To find the place for `move`, its
+            // `report_escaping_closure_capture` checks whether the text at this span starts with
+            // `async`, `gen`, or `static`, but not whether the word ends there. So it would suggest
+            // `guard!(gen moveerate(&x))` for `guard!(generate(&x))`. The empty span in front of a
+            // name has no text. (In unit tests, there is no rustc that could make one.)
+            if input.peek(Ident) && proc_macro::is_available() {
+                span.unwrap().start().into()
+            } else {
+                span
+            }
+        };
         let struct_token = if input.peek(Token![struct]) && input.peek2(Bracket) {
             input.parse()?
         } else {
@@ -84,26 +100,42 @@ impl Parse for Input {
             Vec::new()
         };
 
-        let (sync_token, block_move) = keywords(input).unwrap_or_default();
-        let move_token = move_token.or(block_move);
-        if let Some(sync_token) = sync_token {
-            if spawner.is_some() {
-                return Err(Error::new_spanned(
-                    sync_token,
-                    "`sync` cannot be combined with `spawner(...)`: sync guards never spawn",
-                ));
+        let (sync_token, move_token) = {
+            let (sync_token, block_move) = keywords(input).unwrap_or_default();
+            if let Some(sync_token) = sync_token {
+                if spawner.is_some() {
+                    return Err(Error::new_spanned(
+                        sync_token,
+                        "`sync` cannot be combined with `spawner(...)`: sync guards never spawn",
+                    ));
+                }
+                // Unlike `async`, rustc does not know this keyword, so leave only the block.
+                input.parse::<kw::sync>()?;
+                input.parse::<Option<Token![move]>>()?;
             }
-            // Unlike `async`, rustc does not know this keyword, so leave only the block.
-            input.parse::<kw::sync>()?;
-            input.parse::<Option<Token![move]>>()?;
-        }
+            (sync_token, move_token.or(block_move))
+        };
 
-        let body = block(input)?;
+        // A block stays as it is, or rustc would report the user's own braces as unused. Only one
+        // with inner attributes needs another around it: they are an error in the block of a
+        // closure.
+        let body = {
+            let rest = input.fork();
+            let body = input.parse()?;
+            // This also finds the block in a `$body:block` or `$body:expr` of another macro,
+            // because syn looks through the invisible group around it.
+            let block = rest.peek(Brace) && {
+                let content;
+                braced!(content in rest);
+                rest.is_empty() && !(content.peek(Token![#]) && content.peek2(Token![!]))
+            };
+            if block { body } else { quote!({ #body }) }
+        };
 
         Ok(Self {
             krate,
             mode,
-            export: export.unwrap_or(Export::Default),
+            export,
             spawner,
             move_token,
             span,
@@ -113,17 +145,6 @@ impl Parse for Input {
             body,
         })
     }
-}
-
-/// Whether there is a `=>`, with the options and the name of the guard to its left.
-///
-/// No body has one outside of brackets, so neither side can be mistaken for the other.
-fn arrow(input: ParseStream<'_>) -> Result<bool> {
-    let rest = input.fork();
-    while !rest.is_empty() && !rest.peek(Token![=>]) {
-        rest.parse::<TokenTree>()?;
-    }
-    Ok(!rest.is_empty())
 }
 
 /// Sets `option` to the value of `name(value)`.
@@ -153,25 +174,6 @@ fn keywords(input: ParseStream<'_>) -> Option<(Option<kw::sync>, Option<Token![m
         body.parse::<Token![async]>().ok()?;
     }
     let move_token = body.parse().ok()?;
-    let is_block = body.peek(Brace) && body.parse::<TokenTree>().is_ok() && body.is_empty();
-    is_block.then_some((sync_token, move_token))
-}
-
-/// The rest of `input` as the block of a closure.
-///
-/// A block stays as it is, or rustc would report the user's own braces as unused. Only one with
-/// inner attributes needs another around it: they are an error in the block of a closure.
-fn block(input: ParseStream<'_>) -> Result<TokenStream> {
-    let rest = input.fork();
-    let body = input.parse()?;
-    // This also finds the block in a `$body:block` or `$body:expr` of another macro, because
-    // syn looks through the invisible group around it.
-    if rest.peek(Brace) {
-        let content;
-        braced!(content in rest);
-        if rest.is_empty() && !(content.peek(Token![#]) && content.peek2(Token![!])) {
-            return Ok(body);
-        }
-    }
-    Ok(quote!({ #body }))
+    let block = body.peek(Brace) && body.parse::<TokenTree>().is_ok() && body.is_empty();
+    block.then_some((sync_token, move_token))
 }
