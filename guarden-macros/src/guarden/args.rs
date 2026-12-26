@@ -50,9 +50,11 @@ impl Parse for Mode {
 }
 
 /// Which captures are accessible by name after the statement.
+#[derive(Default)]
 pub enum Export {
     All,
     None,
+    #[default]
     Default,
 }
 

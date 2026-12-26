@@ -66,7 +66,7 @@ impl Parse for Input {
                 }
                 input.parse::<Token![=>]>()?;
             }
-            (mode, export.unwrap_or(Export::Default), spawner)
+            (mode, export.unwrap_or_default(), spawner)
         };
 
         let move_token = input.parse::<Option<Token![move]>>()?;
