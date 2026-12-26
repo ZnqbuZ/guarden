@@ -9,22 +9,22 @@ use syn::{Error, Expr, Ident, Result, Token, braced, bracketed, parenthesized};
 use super::args::{Capture, Export, Mode, kw};
 
 /// Everything the guard is generated from.
-pub(super) struct Input {
+pub struct Input {
     /// `$crate`, passed in by the `macro_rules!` wrappers.
-    pub(super) krate: Ident,
-    pub(super) mode: Mode,
-    pub(super) export: Export,
-    pub(super) spawner: Option<Expr>,
-    pub(super) move_token: Option<Token![move]>,
+    pub krate: Ident,
+    pub mode: Mode,
+    pub export: Export,
+    pub spawner: Option<Expr>,
+    pub move_token: Option<Token![move]>,
     /// Where the captures start, or the body if there are none.
-    pub(super) span: Span,
+    pub span: Span,
     /// The captures are the fields of a struct instead of a tuple.
-    pub(super) struct_token: Option<Token![struct]>,
-    pub(super) captures: Vec<Capture>,
+    pub struct_token: Option<Token![struct]>,
+    pub captures: Vec<Capture>,
     /// The body is a `sync` block.
-    pub(super) sync_token: Option<kw::sync>,
+    pub sync_token: Option<kw::sync>,
     /// The body, as the block of a closure.
-    pub(super) body: TokenStream,
+    pub body: TokenStream,
 }
 
 impl Parse for Input {

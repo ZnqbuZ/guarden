@@ -3,7 +3,7 @@ use quote::{format_ident, quote};
 use syn::parse::{Parse, ParseStream};
 use syn::{Expr, Ident, Result, Token};
 
-pub(super) mod kw {
+pub mod kw {
     use syn::custom_keyword;
 
     custom_keyword!(stmt);
@@ -34,7 +34,7 @@ pub(super) mod kw {
 }
 
 /// Whether the macro expands to a statement or to an expression.
-pub(super) enum Mode {
+pub enum Mode {
     Stmt(Option<Token![mut]>, Ident),
     Expr,
 }
@@ -50,7 +50,7 @@ impl Parse for Mode {
 }
 
 /// Which captures are accessible by name after the statement.
-pub(super) enum Export {
+pub enum Export {
     All,
     None,
     Default,
@@ -68,7 +68,7 @@ impl Parse for Export {
 
 impl Export {
     /// Whether `capture` is accessible by name after the statement.
-    pub(super) fn includes(&self, capture: &Capture) -> bool {
+    pub fn includes(&self, capture: &Capture) -> bool {
         match self {
             Self::All => true,
             Self::None => false,
@@ -78,7 +78,7 @@ impl Export {
 }
 
 /// Where the captured value comes from.
-pub(super) enum Source {
+enum Source {
     /// `x` or `mut x`
     Move,
     /// `&x` or `&mut x`
@@ -87,15 +87,15 @@ pub(super) enum Source {
     Init(Box<Expr>),
 }
 
-pub(super) struct Capture {
+pub struct Capture {
     source: Source,
-    pub(super) mut_token: Option<Token![mut]>,
-    pub(super) ident: Ident,
+    pub mut_token: Option<Token![mut]>,
+    pub ident: Ident,
 }
 
 impl Capture {
     /// The value that is moved into the guard.
-    pub(super) fn init(&self) -> TokenStream {
+    pub fn init(&self) -> TokenStream {
         let (mut_token, ident) = (&self.mut_token, &self.ident);
         match &self.source {
             Source::Move => quote!(#ident),
@@ -105,7 +105,7 @@ impl Capture {
     }
 
     /// The binding for the value inside the body.
-    pub(super) fn var(&self) -> TokenStream {
+    pub fn var(&self) -> TokenStream {
         let (mut_token, ident) = (&self.mut_token, &self.ident);
         match self.source {
             Source::Borrow(_) => quote!(#ident),
@@ -114,7 +114,7 @@ impl Capture {
     }
 
     /// The pattern that exports the value as `&T` or `&mut T`.
-    pub(super) fn export(&self) -> TokenStream {
+    pub fn export(&self) -> TokenStream {
         let (mut_token, ident) = (&self.mut_token, &self.ident);
         match (&self.source, mut_token) {
             // Reborrow what the reference points to, instead of adding another reference.

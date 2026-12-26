@@ -8,7 +8,7 @@ use super::args::{Capture, Mode};
 use super::input::Input;
 
 impl Input {
-    pub(super) fn expand(&self) -> TokenStream {
+    pub fn expand(&self) -> TokenStream {
         let guard = self.guard();
         let Mode::Stmt(mut_token, name) = &self.mode else {
             return guard;
