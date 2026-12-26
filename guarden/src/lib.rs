@@ -1,13 +1,56 @@
-//! `guarden` provides scoped guard macros for deferred cleanup and manual triggers.
+//! Cleanup that runs when its scope ends, and async work that goes on when nobody waits for it
+//! any more.
 //!
-//! The public API centers on three macros:
+//! ```rust
+//! # #[cfg(feature = "tokio")]
+//! # {
+//! # tokio_test::block_on(async {
+//! # tokio::time::pause();
+//! use guarden::{defer, guard};
+//! use std::time::Duration;
+//! use tokio::sync::oneshot;
+//! use tokio::time::{sleep, timeout};
 //!
-//! - [`guarded!`] for binding a guard to a local variable that runs on Drop.
-//! - [`guard!`] for creating a guard value that can be triggered manually.
-//! - [`defer!`] as a convenience alias for [`guarded!`].
+//! // Runs at the end of the scope, also after `return`, `?`, or a panic. Until then, you can still
+//! // use what it has captured.
+//! let mut log = vec!["begin"];
+//! {
+//!     defer!([&mut log] { log.push("end") });
+//!     log.push("work");
+//! }
+//! assert_eq!(log, ["begin", "work", "end"]);
 //!
-//! The macros support synchronous and asynchronous bodies, explicit capture lists,
-//! and export controls for captured values.
+//! // As a value, a guard can also run early, with `trigger()`, or not at all, with `defuse()`.
+//! let mut rollback = guard!(struct [steps = vec!["create the user"]] {
+//!     for step in steps {
+//!         println!("undo: {step}");
+//!     }
+//! });
+//! rollback.steps.push("send the invitation");
+//! let done = rollback.defuse(); // Nothing went wrong, so keep it all.
+//! assert_eq!(done.steps.len(), 2);
+//!
+//! // An async guard runs where you await it. If you stop waiting, the rest runs in the background.
+//! let (tx, rx) = oneshot::channel();
+//! let save = guard!([tx] async move {
+//!     sleep(Duration::from_secs(5)).await;
+//!     tx.send("saved").ok();
+//! });
+//! let waited = timeout(Duration::from_secs(1), save.trigger()).await;
+//! assert!(waited.is_err());
+//! assert_eq!(rx.await, Ok("saved"));
+//! # })
+//! # }
+//! ```
+//!
+//! ## Where to find what
+//!
+//! - [`guarded!`] binds a guard to the scope, and explains the captures and all options.
+//!   [`defer!`] is another name for it.
+//! - [`guard!`] is an expression, for guards that you want to trigger, pass on, or store.
+//! - [`guard::boxed`] lists the types to write for guards in struct fields and return types.
+//! - [`ContextGuard`](guard::ContextGuard) is what the macros create, with all that a guard can do.
+//! - [`DetachableTask`](task::DetachableTask) runs any future like the body of an async guard.
 //!
 //! ## Runtime support
 //!
@@ -20,39 +63,6 @@
 //! [`task::DetachableTask::new`], or [`guard::ContextGuard::with_spawner`]. It can hand
 //! detached tasks to another executor. The `()` spawner drops them, which is enough if you
 //! always await your tasks: awaiting polls them inline.
-//!
-//! ### ⚠️ Critical Usage Note: Diverging Expressions
-//!
-//! Do not use "naked" diverging expressions—such as `panic!`, `todo!`, or `loop {}`—as
-//! the sole content of a sync guard closure. This prevents the compiler from
-//! distinguishing between synchronous and asynchronous implementations, leading to
-//! a type inference error (E0277):
-//!
-//! ```rust,compile_fail,E0277
-//! # use guarden::guard;
-//! let guard = guard!({ panic!("critical failure") });
-//! ```
-//!
-//! ### Technical Context
-//!
-//! The `!` (Never Type) is a bottom type that can be coerced into any other type.
-//! Because it satisfies both the `()` return type requirement for sync guards and the `Future`
-//! trait requirement for async guards, the compiler encounters an inference deadlock.
-//!
-//! ### Workaround
-//!
-//! For macros like `guard!` or `guarded!`, turn the body into a `sync` block, the
-//! counterpart of an `async` block:
-//!
-//! ```rust,should_panic
-//! # use guarden::guarded;
-//! let val = "critical failure".to_string();
-//! guarded! {
-//!     [val] sync {
-//!         panic!("{}", val);
-//!     }
-//! }
-//! ```
 
 #![no_std]
 
@@ -130,10 +140,7 @@ pub mod task;
 ///   * `arg` (Immutable shorthand capture)
 ///   * `&mut arg` or `&arg` (Shorthand capture by reference)
 /// * `{ ... }` or `expr` (**Required**): The body of the guard to be executed when triggered. The guard is async if the body evaluates to a `Future`, like an `async` block does, or to anything else that implements `IntoFuture`.
-///   * `sync { ... }` or `sync move { ... }`: Forces the guard to be evaluated synchronously, whatever the block evaluates to. Essential for avoiding type inference deadlocks when using diverging expressions (like `panic!`) as the sole content of the closure.
-///
-/// **Note:** For usage with `panic!` or `loop`, see the [module-level documentation](self)
-/// regarding type inference deadlocks.
+///   * `sync { ... }` or `sync move { ... }`: Forces the guard to be evaluated synchronously, whatever the block evaluates to. Needed to return a value from `trigger()`, or if the block [never returns](guarded!#bodies-that-never-return).
 ///
 /// #### Named binding + mut arg visible outside + explicit drop
 /// ```rust
@@ -168,7 +175,14 @@ pub mod task;
 /// assert_eq!(sink.load(Ordering::SeqCst), 7);
 /// ```
 ///
-/// #### Explicit sync + panic path propagates on drop
+/// #### Bodies that never return
+/// Whether a guard is sync or async depends on what its body evaluates to. A `panic!`, `todo!`, or endless
+/// `loop` would fit both, so the compiler asks you to decide:
+/// ```rust,compile_fail,E0277
+/// # use guarden::guarded;
+/// guarded!({ panic!("boom") });
+/// ```
+/// A `sync` block does:
 /// ```rust
 /// # use guarden::guarded;
 /// let dropped = std::panic::catch_unwind(|| {
@@ -354,8 +368,8 @@ macro_rules! guarded {
 /// To store the guard in a struct or to return it from a function, call `.boxed()` on it. The
 /// module [`guard::boxed`] lists the types that you can write then.
 ///
-/// **Note:** For usage with `panic!` or `loop`, see the [module-level documentation](self)
-/// regarding type inference deadlocks.
+/// If the body never returns, as with `panic!`, it has to be a `sync` block: see
+/// [`guarded!`](guarded!#bodies-that-never-return).
 ///
 /// ### Examples
 ///
@@ -415,7 +429,7 @@ macro_rules! guarded {
 ///   * `arg` (Immutable shorthand capture)
 ///   * `&mut arg` or `&arg` (Shorthand capture by reference)
 /// * `{ ... }` or `expr` (**Required**): The body of the guard to be executed when triggered. The guard is async if the body evaluates to a `Future`, like an `async` block does, or to anything else that implements `IntoFuture`.
-///   * `sync { ... }` or `sync move { ... }`: Forces the guard to be evaluated synchronously, whatever the block evaluates to. Essential for avoiding type inference deadlocks when using diverging expressions (like `panic!`) as the sole content of the closure.
+///   * `sync { ... }` or `sync move { ... }`: Forces the guard to be evaluated synchronously, whatever the block evaluates to. Needed to return a value from `trigger()`, or if the block [never returns](guarded!#bodies-that-never-return).
 ///
 /// #### Block body + trailing comma inits + trigger()
 /// ```rust
@@ -550,9 +564,6 @@ macro_rules! guard {
 }
 
 /// Alias for [`guarded!`].
-///
-/// **Note:** For usage with `panic!` or `loop`, see the [module-level documentation](self)
-/// regarding type inference deadlocks.
 #[macro_export]
 macro_rules! defer {
     ( $($tt:tt)* ) => {
