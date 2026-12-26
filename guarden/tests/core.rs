@@ -155,6 +155,20 @@ fn tasks_do_not_have_to_be_boxed() {
 }
 
 #[test]
+fn guards_can_change_their_spawner() {
+    let mut queued = None;
+    let guard = ContextGuard::with_spawner(1, (), |n| ready(n + 1));
+    drop(guard.map(|Spawn { action, .. }| Spawn::new(|task| queued = Some(task), action)));
+    let mut task = queued.expect("spawner must receive the future on drop");
+    assert_eq!(poll_once(task.as_mut()), Poll::Ready(2));
+
+    let mut queued = None;
+    let guard = ContextGuard::assemble(1, Detach::new((), |n| n + 1));
+    drop(guard.map(|Detach { action, .. }| Detach::new(|n| queued = Some(n), action)));
+    assert_eq!(queued, Some(2));
+}
+
+#[test]
 fn macro_spawner_replaces_the_default_spawner() {
     let mut queued = None;
     {

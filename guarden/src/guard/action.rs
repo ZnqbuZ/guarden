@@ -77,8 +77,10 @@ impl<T> Exclusive<T> {
 /// The result can be anything that implements [`IntoFuture`]. To hand something else to the
 /// spawner, or a future that is not in a [`BoxTask`], use [`Detach`].
 pub struct Spawn<Spawner, A> {
-    pub(crate) spawner: Spawner,
-    pub(crate) action: A,
+    /// Receives the task if it is detached.
+    pub spawner: Spawner,
+    /// Makes the task out of the context.
+    pub action: A,
 }
 
 impl<Spawner, A> Spawn<Spawner, A> {
@@ -183,8 +185,10 @@ where
 /// If the result is a future and [`Unpin`], as every `Pin<Box<_>>` is, the task that
 /// [`trigger`](crate::guard::ContextGuard::trigger) returns can be awaited.
 pub struct Detach<Spawner, A> {
-    pub(crate) spawner: Spawner,
-    pub(crate) action: A,
+    /// Receives the task if it is detached.
+    pub spawner: Spawner,
+    /// Makes the task out of the context.
+    pub action: A,
 }
 
 impl<Spawner, A> Detach<Spawner, A> {
