@@ -394,6 +394,25 @@ mod tests {
     }
 
     #[test]
+    fn guards_can_be_dropped_outside_of_the_runtime_they_were_made_in() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (value_tx, mut value_rx) = mpsc::unbounded_channel();
+        let guard = |value: u32| {
+            let _context = runtime.enter();
+            crate::guard!([value_tx = value_tx.clone()] async move { value_tx.send(value) })
+        };
+        let (plain, boxed, local) = (guard(1), guard(2).boxed(), guard(3).boxed_local());
+        assert!(tokio::runtime::Handle::try_current().is_err());
+
+        drop(plain);
+        assert_eq!(value_rx.blocking_recv(), Some(1));
+        drop(boxed);
+        assert_eq!(value_rx.blocking_recv(), Some(2));
+        drop(local);
+        assert_eq!(value_rx.blocking_recv(), Some(3));
+    }
+
+    #[test]
     fn tasks_made_outside_of_a_runtime_detach_into_the_current_one() {
         let (value_tx, value_rx) = oneshot::channel();
         let task = DetachableTask::from(async move { value_tx.send(42) });
