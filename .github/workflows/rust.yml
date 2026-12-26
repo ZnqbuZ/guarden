@@ -32,6 +32,8 @@ jobs:
       run: cargo hack check --workspace --feature-powerset
     - name: Test all feature combinations
       run: cargo hack test --workspace --feature-powerset
+    - name: Count the copies in optimized code
+      run: cargo test -p guarden --release --test copies
     - name: Build the runtime crate without std
       run: cargo build -p guarden --no-default-features --target thumbv7em-none-eabi
 
