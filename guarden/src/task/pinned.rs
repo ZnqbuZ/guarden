@@ -104,8 +104,9 @@ impl<Task> Pinned<Task> {
         // SAFETY: only the task has to stay where it is, and it is `Unpin`. Without the destructor
         // of `Self`, nobody else frees its memory.
         unsafe {
-            let this = Box::into_raw(Pin::into_inner_unchecked(task));
-            let this = Box::from_raw(this.cast::<ManuallyDrop<Self>>());
+            let this = Box::from_raw(
+                Box::into_raw(Pin::into_inner_unchecked(task)).cast::<ManuallyDrop<Self>>(),
+            );
             this.open().read()
         }
     }

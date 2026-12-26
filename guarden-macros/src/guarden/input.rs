@@ -174,6 +174,6 @@ fn keywords(input: ParseStream<'_>) -> Option<(Option<kw::sync>, Option<Token![m
         body.parse::<Token![async]>().ok()?;
     }
     let move_token = body.parse().ok()?;
-    let block = body.peek(Brace) && body.parse::<TokenTree>().is_ok() && body.is_empty();
-    block.then_some((sync_token, move_token))
+    (body.peek(Brace) && body.parse::<TokenTree>().is_ok() && body.is_empty())
+        .then_some((sync_token, move_token))
 }

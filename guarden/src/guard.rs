@@ -72,9 +72,10 @@ impl<Context, A: Action<Context>> ContextGuard<Context, A> {
     pub fn disassemble(self) -> (Context, A) {
         let mut this = ManuallyDrop::new(self);
         unsafe {
-            let context = ManuallyDrop::take(&mut this.context);
-            let action = ManuallyDrop::take(&mut this.action);
-            (context, action.take())
+            (
+                ManuallyDrop::take(&mut this.context),
+                ManuallyDrop::take(&mut this.action).take(),
+            )
         }
     }
 
@@ -107,8 +108,9 @@ impl<Context, A: Action<Context>> ContextGuard<Context, A> {
     unsafe fn fire(&mut self) -> A::Output {
         // SAFETY: the caller hands over both.
         unsafe {
-            let context = Own::new(&mut self.context);
-            ManuallyDrop::take(&mut self.action).take().consume(context)
+            ManuallyDrop::take(&mut self.action)
+                .take()
+                .consume(Own::new(&mut self.context))
         }
     }
 

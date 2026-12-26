@@ -146,8 +146,7 @@ impl<Context, Output, A: BoxedAction<Context, Output>> Erased<Context, Output> f
     #[inline]
     fn consume(self: Box<Self>, context: Own<'_, Context>) -> Output {
         // SAFETY: both have the same layout.
-        let action = unsafe { Box::from_raw(Box::into_raw(self).cast::<A>()) };
-        action.fire(context.take())
+        unsafe { Box::from_raw(Box::into_raw(self).cast::<A>()) }.fire(context.take())
     }
 }
 
@@ -362,8 +361,10 @@ impl<T, Spawner, A, Task> Block<T, Spawner, A, Task> {
         unsafe {
             let value = Self::value(this).read();
             let mut this = Box::from_raw(this.cast::<Block<(), Spawner, A, Task>>());
-            let place = Block::<U, Spawner, A, Task>::value((&raw mut *this).cast());
-            memory::fill(place, || next(value));
+            memory::fill(
+                Block::<U, Spawner, A, Task>::value((&raw mut *this).cast()),
+                || next(value),
+            );
             Box::from_raw(Box::into_raw(this).cast())
         }
     }
@@ -484,8 +485,7 @@ where
     #[inline]
     fn from(Detach { spawner, action }: Detach<Spawner, A>) -> Self {
         // The spawner expects the task as it is, and gets it out of the box again.
-        let spawner = |task| spawner.accept(Pinned::take(task));
-        Spawn::new(spawner, action).into()
+        Spawn::new(|task| spawner.accept(Pinned::take(task)), action).into()
     }
 }
 
@@ -609,8 +609,7 @@ where
     #[inline]
     fn from(Detach { spawner, action }: Detach<Spawner, A>) -> Self {
         // The spawner expects the task as it is, and gets it out of the box again.
-        let spawner = |task| spawner.accept(Pinned::take(task));
-        Spawn::new(spawner, action).into()
+        Spawn::new(|task| spawner.accept(Pinned::take(task)), action).into()
     }
 }
 
@@ -625,8 +624,13 @@ where
     #[inline]
     fn from(action: BoxAction<'a, Context, BoxDetachableTask<'t, Output>>) -> Self {
         Self::new(|context| {
-            let task = action.fire(context).reclaim();
-            LocalBoxDetachableTask::assemble(BoxSpawner, task.expect("task has not finished"))
+            LocalBoxDetachableTask::assemble(
+                BoxSpawner,
+                action
+                    .fire(context)
+                    .reclaim()
+                    .expect("task has not finished"),
+            )
         })
     }
 }

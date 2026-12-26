@@ -332,8 +332,8 @@ impl<Spawner: TaskSpawner<Task>, Task: Future + Unpin> Future for DetachableTask
         // Unless the task is pending, it has to go. A panicking `poll()`, too, must not leave a
         // potentially inconsistent future behind.
         let mut context = ContextGuard::sync(&mut *self.guard, |context| *context = None);
-        let task = &mut context.as_mut().expect("task polled after completion").task;
-        let poll = Pin::new(task).poll(cx);
+        let poll =
+            Pin::new(&mut context.as_mut().expect("task polled after completion").task).poll(cx);
         if poll.is_pending() {
             context.defuse();
         }

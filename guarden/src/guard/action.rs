@@ -144,9 +144,10 @@ where
 
     #[inline]
     fn consume(self, context: Own<'_, Context>) -> Self::Output {
-        let Self { spawner, action } = self;
-        let task = Pinned::make(|| action.consume(context).into_future());
-        DetachableTask::assemble(spawner, task)
+        DetachableTask::assemble(
+            self.spawner,
+            Pinned::make(|| self.action.consume(context).into_future()),
+        )
     }
 }
 

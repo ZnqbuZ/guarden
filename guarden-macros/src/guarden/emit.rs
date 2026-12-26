@@ -31,24 +31,25 @@ impl Input {
                     .iter()
                     .map(|capture| &capture.ident)
                     .collect::<Vec<_>>();
-                let definition = {
-                    let generics = (0..fields.len())
-                        .map(|i| format_ident!("__gCtxFieldType{}", i))
-                        .collect::<Vec<_>>();
-                    quote! {
-                        #[derive(Debug)]
-                        #[allow(non_snake_case, non_camel_case_types)]
-                        struct __gCtx<#(#generics),*> {
-                            #(#fields: #generics),*
+                (
+                    Some({
+                        let generics = (0..fields.len())
+                            .map(|i| format_ident!("__gCtxFieldType{}", i))
+                            .collect::<Vec<_>>();
+                        quote! {
+                            #[derive(Debug)]
+                            #[allow(non_snake_case, non_camel_case_types)]
+                            struct __gCtx<#(#generics),*> {
+                                #(#fields: #generics),*
+                            }
                         }
-                    }
-                };
-                let context = quote! {{
-                    #[allow(unused_parens)]
-                    let (#(#fields),*) = __context;
-                    __gCtx { #(#fields),* }
-                }};
-                (Some(definition), context)
+                    }),
+                    quote! {{
+                        #[allow(unused_parens)]
+                        let (#(#fields),*) = __context;
+                        __gCtx { #(#fields),* }
+                    }},
+                )
             } else {
                 (None, quote!(__context))
             };
@@ -56,9 +57,6 @@ impl Input {
             let krate = &self.krate;
 
             let closure = {
-                // rustc points at the start of the closure, and suggests to add `move` there if the
-                // guard outlives what its body borrows. So put it where the macro accepts `move`.
-                let span = Span::mixed_site().located_at(self.span);
                 let move_token = &self.move_token;
                 let pattern = {
                     let vars = self.captures.iter().map(Capture::var);
@@ -69,7 +67,9 @@ impl Input {
                     }
                 };
                 let body = &self.body;
-                quote_spanned! {span=>
+                // rustc points at the start of the closure, and suggests to add `move` there if the
+                // guard outlives what its body borrows. So put it where the macro accepts `move`.
+                quote_spanned! { Span::mixed_site().located_at(self.span) =>
                     #move_token |#[allow(unused_parens, unused_mut)] #pattern| #body
                 }
             };

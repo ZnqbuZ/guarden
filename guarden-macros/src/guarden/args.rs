@@ -90,9 +90,9 @@ enum Source {
 }
 
 pub struct Capture {
-    source: Source,
     pub mut_token: Option<Token![mut]>,
     pub ident: Ident,
+    source: Source,
 }
 
 impl Capture {
@@ -130,19 +130,16 @@ impl Capture {
 impl Parse for Capture {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
         let and = input.parse::<Option<Token![&]>>()?;
-        let mut_token = input.parse()?;
-        let ident = input.parse()?;
-        let source = if let Some(and) = and {
-            Source::Borrow(and)
-        } else if input.parse::<Option<Token![=]>>()?.is_some() {
-            Source::Init(input.parse()?)
-        } else {
-            Source::Move
-        };
         Ok(Self {
-            source,
-            mut_token,
-            ident,
+            mut_token: input.parse()?,
+            ident: input.parse()?,
+            source: if let Some(and) = and {
+                Source::Borrow(and)
+            } else if input.parse::<Option<Token![=]>>()?.is_some() {
+                Source::Init(input.parse()?)
+            } else {
+                Source::Move
+            },
         })
     }
 }
