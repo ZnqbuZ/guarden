@@ -261,6 +261,22 @@ pub mod tokio {
     /// Otherwise, it falls back to [`tokio::spawn`] at detachment time.
     /// Detaching a task outside a Tokio runtime will panic only if no handle
     /// was captured and the current thread has no active Tokio runtime.
+    ///
+    /// Capturing the handle costs a little for each guard or task, even if it is never detached:
+    /// it changes a counter that all threads of the runtime share. If yours are always dropped
+    /// inside of the runtime, use [`tokio::spawn`] as the spawner instead. It looks for the
+    /// runtime only when there is a task to detach, and panics if there is none.
+    ///
+    /// ```rust
+    /// use guarden::guard;
+    /// # use tokio::sync::oneshot;
+    ///
+    /// # tokio_test::block_on(async {
+    /// let (tx, rx) = oneshot::channel();
+    /// drop(guard!(spawner(tokio::spawn) => [tx] async move { tx.send("closed") }));
+    /// assert_eq!(rx.await, Ok("closed"));
+    /// # });
+    /// ```
     #[derive(Debug, Clone)]
     pub struct TokioHandle {
         handle: Option<Handle>,

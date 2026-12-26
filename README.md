@@ -231,9 +231,12 @@ completion after runtime shutdown, process exit, or a panic in the operation.
 
 With the default Tokio spawner, the future and its output must be `Send + 'static`.
 If a handle was captured when the spawner was created, detachment can occur from any
-thread; otherwise, detachment must happen inside a Tokio runtime context. Pass owned
-data into async work, and handle errors inside the operation if its result may be
-discarded. Task-local or thread-local state is not automatically carried into the
+thread; otherwise, detachment must happen inside a Tokio runtime context. Capturing the
+handle costs a little for each guard, which `spawner(tokio::spawn)` avoids if your guards
+are always dropped inside of the runtime.
+
+Pass owned data into async work, and handle errors inside the operation if its result may
+be discarded. Task-local or thread-local state is not automatically carried into the
 detached task.
 
 ## Runtime support
