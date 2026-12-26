@@ -14,9 +14,9 @@
 //! | `guard!([a, b] async move { ... })`, if the body returns an `R` | `BoxAsyncGuard<'static, (A, B), R>` |
 //!
 //! Boxing does not change what the guard does: [`trigger`](ContextGuard::trigger) still
-//! returns the result of a sync body, and a task for an async one. Code that takes either
-//! kind can use [`BoxGuard`], whose last parameter is what `trigger` returns. The spawner of an
-//! async guard is handed the same task as before, a [`BoxTask`].
+//! returns the result of a sync body, and a task for an async one. Code that takes guards of
+//! either mode can use [`BoxGuard`], whose last parameter is what `trigger` returns. The spawner
+//! of an async guard is handed the same task as before, a [`BoxTask`].
 //!
 //! The captures in brackets are part of the type because the guard gives access to them. If
 //! you do not need that, leave out the brackets and let the body take its variables with

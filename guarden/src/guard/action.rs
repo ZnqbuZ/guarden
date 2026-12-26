@@ -8,7 +8,7 @@ use crate::task::pinned::Pinned;
 use crate::task::{BoxTask, DetachableTask, TaskSpawner};
 use core::fmt::{self, Debug};
 
-/// Tokens that tell the two ways to infer a guard action apart.
+/// The modes of a guard, as tokens that tell the two ways to infer its action apart.
 #[doc(hidden)]
 pub mod mode {
     /// A type-level token indicating synchronous execution mode.

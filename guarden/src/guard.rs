@@ -130,8 +130,8 @@ where
     /// Creates a synchronous guard, whatever the closure returns.
     ///
     /// Use this instead of [`new`](Self::new) to return a value from
-    /// [`trigger`](Self::trigger), or if the closure always diverges and leaves the kind
-    /// of guard ambiguous. The macros do the same for a `sync` block.
+    /// [`trigger`](Self::trigger), or if the closure always diverges and leaves the mode
+    /// of the guard ambiguous. The macros do the same for a `sync` block.
     ///
     /// ```rust
     /// # use guarden::guard::ContextGuard;
