@@ -54,7 +54,13 @@ impl<Task> Pinned<Task> {
     /// Moves `task` to the heap.
     #[inline]
     pub fn pin(task: Task) -> BoxTask<Task> {
-        let task = Box::into_raw(Box::new(Even(task)));
+        Self::make(|| task)
+    }
+
+    /// Moves what `task` returns to the heap, where the memory is waiting for it.
+    #[inline]
+    pub(crate) fn make(task: impl FnOnce() -> Task) -> BoxTask<Task> {
+        let task = Box::into_raw(memory::store(|| Even(task())));
         // SAFETY: the box is ours, and even.
         unsafe { Place::disguise(task.cast()) }
     }

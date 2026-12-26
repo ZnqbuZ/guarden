@@ -141,7 +141,7 @@ impl<'a, Context, Output> BoxAction<'a, Context, Output> {
     /// Boxes a closure or another [`BoxedAction`].
     #[inline]
     pub fn new(action: impl BoxedAction<Context, Output> + Send + 'a) -> Self {
-        Self(Exclusive::new(Box::new(action)))
+        Self(Exclusive::new(memory::store(|| action)))
     }
 }
 
@@ -305,7 +305,7 @@ impl<T, Spawner, A, Task> Block<T, Spawner, A, Task> {
 
     #[inline]
     fn new(spawner: Spawner, value: T) -> Box<Self> {
-        let this = Box::into_raw(Box::<Self>::new_uninit()).cast::<Self>();
+        let this = Box::into_raw(memory::allocate::<Self>()).cast::<Self>();
         // SAFETY: this fills all that a block consists of.
         unsafe {
             this.cast::<Spawner>().write(spawner);
@@ -484,7 +484,7 @@ impl<'a, Context, Output> LocalBoxAction<'a, Context, Output> {
     /// Boxes a closure or another [`BoxedAction`].
     #[inline]
     pub fn new(action: impl BoxedAction<Context, Output> + 'a) -> Self {
-        Self(Exclusive::new(Box::new(action)))
+        Self(Exclusive::new(memory::store(|| action)))
     }
 }
 

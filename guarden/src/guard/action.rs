@@ -2,6 +2,7 @@
 
 #[cfg(feature = "tokio")]
 use crate::task::DefaultSpawner;
+use crate::task::pinned::Pinned;
 use crate::task::{BoxTask, DetachableTask, TaskSpawner};
 use core::fmt::{self, Debug};
 
@@ -123,7 +124,9 @@ where
 
     #[inline]
     fn fire(self, context: Context) -> Self::Output {
-        DetachableTask::new(self.spawner, self.action.fire(context).into_future())
+        let Self { spawner, action } = self;
+        let task = Pinned::make(|| action.fire(context).into_future());
+        DetachableTask::assemble(spawner, task)
     }
 }
 
