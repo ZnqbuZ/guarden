@@ -26,23 +26,23 @@ pub type BoxTask<Task> = Pin<Box<Pinned<Task>>>;
 
 // region DetachableTask
 
+/// What a task needs until it has finished.
 struct DetachableTaskContext<Spawner, Task> {
+    task: Task,
     spawner: Spawner,
-    /// `None` once the task has completed or panicked.
-    task: Option<Task>,
 }
 
 struct DetachableTaskGuard;
 
-impl<Spawner: TaskSpawner<Task>, Task> Action<DetachableTaskContext<Spawner, Task>>
+impl<Spawner: TaskSpawner<Task>, Task> Action<Option<DetachableTaskContext<Spawner, Task>>>
     for DetachableTaskGuard
 {
     type Output = ();
 
     #[inline]
-    fn fire(self, context: DetachableTaskContext<Spawner, Task>) {
-        if let Some(task) = context.task {
-            context.spawner.accept(task);
+    fn fire(self, context: Option<DetachableTaskContext<Spawner, Task>>) {
+        if let Some(DetachableTaskContext { task, spawner }) = context {
+            spawner.accept(task);
         }
     }
 }
@@ -81,7 +81,8 @@ impl<Spawner: TaskSpawner<Task>, Task> Action<DetachableTaskContext<Spawner, Tas
 ///    > the guarded future.
 #[must_use = "tasks do nothing unless awaited or polled; dropping this task invokes its configured spawner"]
 pub struct DetachableTask<Spawner: TaskSpawner<Task>, Task> {
-    guard: ContextGuard<DetachableTaskContext<Spawner, Task>, DetachableTaskGuard>,
+    /// `None` once the task has completed or panicked.
+    guard: ContextGuard<Option<DetachableTaskContext<Spawner, Task>>, DetachableTaskGuard>,
 }
 
 // The task is only polled if it is `Unpin`, and the spawner is only ever moved out by value.
@@ -116,10 +117,7 @@ impl<Spawner: TaskSpawner<Task>, Task> DetachableTask<Spawner, Task> {
     pub fn assemble(spawner: Spawner, task: Task) -> Self {
         DetachableTask {
             guard: ContextGuard::assemble(
-                DetachableTaskContext {
-                    spawner,
-                    task: Some(task),
-                },
+                Some(DetachableTaskContext { task, spawner }),
                 DetachableTaskGuard,
             ),
         }
@@ -140,7 +138,7 @@ impl<Spawner: TaskSpawner<Task>, Task> DetachableTask<Spawner, Task> {
     /// manually. Returns `None` if the task has already completed.
     #[inline]
     pub fn reclaim(self) -> Option<Task> {
-        self.guard.defuse().task
+        self.guard.defuse().map(|context| context.task)
     }
 }
 
@@ -316,10 +314,11 @@ impl<Spawner: TaskSpawner<Task>, Task: Future + Unpin> Future for DetachableTask
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         // Unless the task is pending, it has to go. A panicking `poll()`, too, must not leave a
         // potentially inconsistent future behind.
-        let mut task = ContextGuard::sync(&mut self.guard.task, |task| *task = None);
-        let poll = Pin::new(task.as_mut().expect("task polled after completion")).poll(cx);
+        let mut context = ContextGuard::sync(&mut *self.guard, |context| *context = None);
+        let task = &mut context.as_mut().expect("task polled after completion").task;
+        let poll = Pin::new(task).poll(cx);
         if poll.is_pending() {
-            task.defuse();
+            context.defuse();
         }
         poll
     }
@@ -330,7 +329,7 @@ impl<Spawner: TaskSpawner<Task>, Task: Future + Unpin> FusedFuture
 {
     #[inline]
     fn is_terminated(&self) -> bool {
-        self.guard.task.is_none()
+        self.guard.is_none()
     }
 }
 

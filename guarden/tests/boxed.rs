@@ -269,6 +269,28 @@ fn boxing_does_not_change_what_spawners_are_handed() {
 }
 
 #[test]
+fn finished_tasks_do_not_keep_their_spawner() {
+    fn check<S, T>(mut task: DetachableTask<S, T>, spawner: &Arc<()>)
+    where
+        S: TaskSpawner<T>,
+        T: Future + Unpin,
+    {
+        assert_eq!(Arc::strong_count(spawner), 2);
+        assert!(poll_once(Pin::new(&mut task)).is_ready());
+        assert_eq!(Arc::strong_count(spawner), 1);
+    }
+
+    let spawner = Arc::new(());
+    let guard = || {
+        let spawner = spawner.clone();
+        ContextGuard::with_spawner(1, move |_| drop(spawner), ready)
+    };
+    check(guard().trigger(), &spawner);
+    check(guard().boxed().trigger(), &spawner);
+    check(guard().boxed_local().trigger(), &spawner);
+}
+
+#[test]
 fn boxed_guards_drop_everything_once() {
     let token = Arc::new(());
     let guard = |action: fn(Arc<()>) -> Ready<Arc<()>>| {
