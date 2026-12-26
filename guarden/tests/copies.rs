@@ -5,8 +5,11 @@
 
 use guarden::guard;
 use guarden::guard::ContextGuard;
+use guarden::guard::action::{Action, Detach, Spawn};
+use guarden::guard::boxed::{BoxAction, LocalBoxAction};
 use guarden::task::{BoxTask, DetachableTask};
 use std::cell::Cell;
+use std::future::ready;
 use std::hint::black_box;
 use std::marker::PhantomPinned;
 use std::mem::ManuallyDrop;
@@ -253,4 +256,25 @@ fn spawners_are_only_copied_to_be_used() {
     };
     let [_, dropped] = copies(finished);
     assert_eq!(dropped, 0);
+}
+
+#[test]
+#[cfg_attr(any(debug_assertions, miri), ignore = "only optimized code is fast")]
+fn actions_hand_on_the_context_without_copying_it() {
+    #[track_caller]
+    fn check<A: Action<Part>>(action: impl Fn() -> A) {
+        let guard = || ContextGuard::assemble(Part::new(), action());
+        assert_eq!(copies(guard), [0, 1]);
+    }
+
+    let body = |part: Part| {
+        part.touch();
+        ready(())
+    };
+    check(|| Spawn::new((), body));
+    check(|| Spawn::new((), BoxAction::new(body)));
+    check(|| Spawn::new((), LocalBoxAction::new(body)));
+    check(|| Detach::new((), body));
+    check(|| Detach::new((), BoxAction::new(body)));
+    check(|| Detach::new((), LocalBoxAction::new(body)));
 }

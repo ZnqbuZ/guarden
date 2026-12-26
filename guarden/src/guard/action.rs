@@ -214,7 +214,12 @@ where
 
     #[inline]
     fn fire(self, context: Context) -> Self::Output {
-        DetachableTask::assemble(self.spawner, self.action.fire(context))
+        ContextGuard::assemble(context, self).trigger()
+    }
+
+    #[inline]
+    fn consume(self, context: Own<'_, Context>) -> Self::Output {
+        DetachableTask::assemble(self.spawner, self.action.consume(context))
     }
 }
 
