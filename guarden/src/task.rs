@@ -258,7 +258,7 @@ pub mod tokio {
     /// other runtime, use its [`Handle`] as the spawner.
     ///
     /// If a handle was captured when the spawner was constructed, that handle is used.
-    /// Otherwise, it falls back to resolving [`Handle::current`] at detachment time.
+    /// Otherwise, it falls back to [`tokio::spawn`] at detachment time.
     /// Detaching a task outside a Tokio runtime will panic only if no handle
     /// was captured and the current thread has no active Tokio runtime.
     #[derive(Debug, Clone)]
@@ -282,9 +282,10 @@ pub mod tokio {
     {
         #[inline]
         fn accept(self, task: Task) {
-            self.handle
-                .unwrap_or_else(|| Handle::current())
-                .accept(task);
+            match self.handle {
+                Some(handle) => handle.accept(task),
+                None => drop(tokio::spawn(task)),
+            }
         }
     }
 }
