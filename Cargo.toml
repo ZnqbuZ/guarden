@@ -7,7 +7,7 @@ members = [
 
 [workspace.package]
 repository = "https://github.com/ZnqbuZ/guarden"
-version = "0.6.2"
+version = "0.6.3"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"
@@ -16,4 +16,4 @@ categories = ["development-tools", "rust-patterns"]
 
 [workspace.dependencies]
 # Exact, because the syntax that `guarden` passes to its proc macro is private.
-guarden-macros = { version = "=0.6.2", path = "guarden-macros" }
+guarden-macros = { version = "=0.6.3", path = "guarden-macros" }
