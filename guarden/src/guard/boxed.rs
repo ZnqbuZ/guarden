@@ -170,13 +170,30 @@ pub type BoxGuard<'a, Context = (), Output = ()> =
 
 // region Sync
 
+/// Calls a closure where it is. As an `impl FnOnce`, it would be copied to the stack first.
+///
+/// All closures share this function. If each of them had a call of its own, the compiler might not
+/// inline what is behind it, which would copy the context once more.
+#[inline]
+fn call<Context, Output>(
+    this: Box<dyn FnOnce(Context) -> Output + '_>,
+    context: Context,
+) -> Output {
+    this(context)
+}
+
 impl<Context, F, Output> BoxedAction<Context, Output> for F
 where
     F: FnOnce(Context) -> Output,
 {
     #[inline]
     fn fire(self: Box<Self>, context: Context) -> Output {
-        (*self)(context)
+        // Moving a closure that fits into registers is free, and calls it directly.
+        if size_of::<Self>() <= 2 * size_of::<usize>() {
+            (*self)(context)
+        } else {
+            call(self, context)
+        }
     }
 }
 
