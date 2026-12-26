@@ -2,7 +2,6 @@
 
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote, quote_spanned};
-use syn::Token;
 
 use super::args::{Capture, Mode};
 use super::input::Input;
@@ -89,11 +88,12 @@ impl Input {
         };
 
         // Exporting a `mut` capture goes through `DerefMut`, which takes a `mut` guard.
-        let exports_mut = self
+        let export_mut = self
             .captures
             .iter()
-            .any(|capture| self.export.includes(capture) && capture.mut_token.is_some());
-        let mut_token = mut_token.or_else(|| exports_mut.then(<Token![mut]>::default));
+            .filter(|capture| self.export.includes(capture))
+            .find_map(|capture| capture.mut_token);
+        let mut_token = mut_token.or(export_mut);
         let exports = if self.struct_token.is_some() {
             let (patterns, fields): (Vec<_>, Vec<_>) = self
                 .captures
@@ -101,10 +101,9 @@ impl Input {
                 .filter(|capture| self.export.includes(capture))
                 .map(|capture| (capture.export(), &capture.ident))
                 .unzip();
-            let borrow = exports_mut.then(<Token![mut]>::default);
             // The struct has no name here, so take the fields one by one from a single borrow.
             quote! {
-                let __context = &#borrow *#name;
+                let __context = &#export_mut *#name;
                 #(
                     #[allow(unused_variables, clippy::toplevel_ref_arg)]
                     let #patterns = __context.#fields;
