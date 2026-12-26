@@ -225,9 +225,10 @@ fn boxing_does_not_change_what_async_guards_do() {
 
     // The same with a task in a box that the action chose.
     let guard = |log: Log| {
-        let spawner = Finish(log.clone());
-        let action = Detach::new(spawner, move |n: usize| Box::pin(body(log, n)));
-        ContextGuard::assemble(1, action)
+        ContextGuard::assemble(
+            1,
+            Detach::new(Finish(log.clone()), move |n: usize| Box::pin(body(log, n))),
+        )
     };
     assert_eq!(observe(guard), steps);
     assert_eq!(observe(|log| guard(log).boxed()), steps);
@@ -350,14 +351,12 @@ fn every_kind_of_guard_can_be_boxed_by_generic_code() {
         guard.boxed()
     }
 
-    let sync = guard!([n = 2] sync { n + 1 });
-    assert_eq!(erase(sync).trigger(), 3);
+    assert_eq!(erase(guard!([n = 2] sync { n + 1 })).trigger(), 3);
 
     let mut task = erase(guard!(spawner(()) => [n = 2] async move { n + 1 })).trigger();
     assert_eq!(poll_once(Pin::new(&mut task)), Poll::Ready(3));
 
-    let custom = ContextGuard::assemble(2, Double);
-    assert_eq!(erase(custom).trigger(), 4);
+    assert_eq!(erase(ContextGuard::assemble(2, Double)).trigger(), 4);
 }
 
 #[test]
@@ -366,15 +365,14 @@ fn guards_with_custom_actions_can_be_boxed() {
     let boxed: BoxSyncGuard<'static, u32, u32> = guard().map(BoxAction::new);
     assert_eq!(boxed.trigger(), 4);
 
-    let as_closure = guard().map(|action| |context| action.fire(context));
-    let boxed: BoxSyncGuard<'static, u32, u32> = as_closure.boxed();
+    let boxed: BoxSyncGuard<'static, u32, u32> =
+        guard().map(|action| |context| action.fire(context)).boxed();
     assert_eq!(boxed.trigger(), 4);
 }
 
 #[test]
 fn custom_actions_can_reuse_their_box() {
-    let guard = ContextGuard::assemble(2, BoxAction::new(Tally(40)));
-    let tally: Box<Tally> = guard.trigger();
+    let tally: Box<Tally> = ContextGuard::assemble(2, BoxAction::new(Tally(40))).trigger();
     assert_eq!(tally.0, 42);
 }
 

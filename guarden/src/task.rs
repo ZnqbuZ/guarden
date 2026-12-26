@@ -394,14 +394,12 @@ mod tests {
             })
         };
 
-        let spawned_clone = spawned.clone();
-        let handle = std::thread::spawn(move || {
-            drop(task);
-        });
-        handle.join().expect("thread join should succeed");
+        std::thread::spawn(move || drop(task))
+            .join()
+            .expect("thread join should succeed");
 
         tokio::time::timeout(Duration::from_secs(1), async {
-            while !spawned_clone.load(Ordering::SeqCst) {
+            while !spawned.load(Ordering::SeqCst) {
                 tokio::task::yield_now().await;
             }
         })
@@ -495,8 +493,7 @@ mod tests {
                 move |f| {
                     spawn_count.fetch_add(1, Ordering::SeqCst);
                     tokio::spawn(async move {
-                        let result = f.await;
-                        let _ = done_tx.send(result);
+                        let _ = done_tx.send(f.await);
                     });
                 },
                 async { 42usize },
@@ -528,18 +525,15 @@ mod tests {
             };
 
             let spawn_count = spawn_count.clone();
-            let task = DetachableTask::new(
+            tokio::spawn(DetachableTask::new(
                 move |f| {
                     spawn_count.fetch_add(1, Ordering::SeqCst);
                     tokio::spawn(async move {
-                        let result = f.await;
-                        let _ = done_tx.send(result);
+                        let _ = done_tx.send(f.await);
                     });
                 },
                 future,
-            );
-
-            tokio::spawn(task)
+            ))
         };
 
         value_tx

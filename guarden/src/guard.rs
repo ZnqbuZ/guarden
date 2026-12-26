@@ -295,9 +295,7 @@ mod tests {
         });
 
         // Trigger should return the action's output
-        let res = guard.trigger();
-
-        assert_eq!(res, "result");
+        assert_eq!(guard.trigger(), "result");
         assert_eq!(state.load(Ordering::SeqCst), 1);
     }
 
@@ -372,9 +370,7 @@ mod tests {
             "async_result"
         });
 
-        let res = guard.trigger().await;
-
-        assert_eq!(res, "async_result");
+        assert_eq!(guard.trigger().await, "async_result");
         assert_eq!(state.load(Ordering::SeqCst), 1);
     }
 

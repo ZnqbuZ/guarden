@@ -4,8 +4,8 @@ use quote::quote;
 
 /// Whether `body` makes a sync guard, and whether its closure is a `move` closure.
 fn parse(body: TokenStream) -> (bool, bool) {
-    let input: Input =
-        parse2(quote!(@guarden expr; #body)).expect("the macro must accept this body");
+    let input =
+        parse2::<Input>(quote!(@guarden expr; #body)).expect("the macro must accept this body");
     (input.sync_token.is_some(), input.move_token.is_some())
 }
 
@@ -65,9 +65,10 @@ fn expressions_only_take_options_that_make_sense() {
 #[test]
 fn struct_only_means_something_in_front_of_captures() {
     let is_struct = |input: &str| {
-        let input: Input = syn::parse_str(&format!("@guarden expr; {input}"))
-            .expect("the macro must accept this input");
-        input.struct_token.is_some()
+        syn::parse_str::<Input>(&format!("@guarden expr; {input}"))
+            .expect("the macro must accept this input")
+            .struct_token
+            .is_some()
     };
     assert!(is_struct("struct [n] { n; }"));
     assert!(is_struct("move struct [n] drop(n)"));
@@ -110,12 +111,13 @@ fn the_closure_starts_where_the_user_can_write_move() {
         "spawner(drop) => [n] async { n }",
     ] {
         let mut input = format!("@guarden expr; {input}");
-        let output = proc(input.parse().unwrap()).unwrap();
-        let start = closure(output).expect("a guard has a closure").start();
+        let start = closure(proc(input.parse().unwrap()).unwrap())
+            .expect("a guard has a closure")
+            .start();
 
         // This is what rustc suggests.
         input.insert_str(start.column, "move ");
-        let input: Input = syn::parse_str(&input).expect("the macro must accept `move` here");
+        let input = syn::parse_str::<Input>(&input).expect("the macro must accept `move` here");
         assert!(input.move_token.is_some());
     }
 }

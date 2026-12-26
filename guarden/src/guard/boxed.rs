@@ -657,10 +657,10 @@ mod tests {
     fn sync_boxed_drop() {
         let fired = Arc::new(AtomicUsize::new(0));
         {
-            let guard = guard!([f = fired.clone()] sync {
+            let _boxed = guard!([f = fired.clone()] sync {
                 f.store(1, Ordering::SeqCst);
-            });
-            let _boxed = guard.boxed();
+            })
+            .boxed();
             assert_eq!(fired.load(Ordering::SeqCst), 0);
         } // Boxed guard dropped
         assert_eq!(fired.load(Ordering::SeqCst), 1);
@@ -669,24 +669,23 @@ mod tests {
     #[test]
     fn sync_boxed_trigger() {
         let fired = Arc::new(AtomicUsize::new(0));
-        let guard = guard!([f = fired.clone()] sync {
+        let boxed = guard!([f = fired.clone()] sync {
             f.store(2, Ordering::SeqCst);
             42
-        });
-        let boxed = guard.boxed();
+        })
+        .boxed();
 
-        let result = boxed.trigger();
+        assert_eq!(boxed.trigger(), 42);
         assert_eq!(fired.load(Ordering::SeqCst), 2);
-        assert_eq!(result, 42);
     }
 
     #[test]
     fn sync_boxed_defuse() {
         let fired = Arc::new(AtomicUsize::new(0));
-        let guard = guard!([f = fired.clone(), _val = 100usize] sync {
+        let boxed = guard!([f = fired.clone(), _val = 100usize] sync {
             f.store(3, Ordering::SeqCst);
-        });
-        let boxed = guard.boxed();
+        })
+        .boxed();
 
         let ctx = boxed.defuse();
         assert_eq!(fired.load(Ordering::SeqCst), 0); // Never executed
@@ -695,11 +694,11 @@ mod tests {
 
     #[test]
     fn sync_boxed_deref_mut() {
-        let guard = guard!([mut a = 5usize, b = 10usize] sync {
+        let mut boxed = guard!([mut a = 5usize, b = 10usize] sync {
             assert_eq!(a, 100);
             assert_eq!(b, 10);
-        });
-        let mut boxed = guard.boxed();
+        })
+        .boxed();
 
         // Test Deref and DerefMut (modifying the inner context of the boxed guard)
         boxed.0 = 100;
@@ -825,10 +824,10 @@ mod tests {
     async fn async_boxed_drop() {
         let fired = Arc::new(AtomicUsize::new(0));
         {
-            let guard = guard!([f = fired.clone()] async move {
+            let _boxed = guard!([f = fired.clone()] async move {
                 f.store(1, Ordering::SeqCst);
-            });
-            let _boxed = guard.boxed();
+            })
+            .boxed();
         } // Boxed guard dropped, spawning background task
 
         // Wait for the background task to finish
@@ -839,15 +838,14 @@ mod tests {
     #[tokio::test]
     async fn async_boxed_trigger() {
         let fired = Arc::new(AtomicUsize::new(0));
-        let guard = guard!([f = fired.clone()] async move {
+        let boxed = guard!([f = fired.clone()] async move {
             f.store(2, Ordering::SeqCst);
             42
-        });
-        let boxed = guard.boxed();
+        })
+        .boxed();
 
-        let result = boxed.trigger().await; // boxed.trigger() returns a DetachableTask, which implements Future
+        assert_eq!(boxed.trigger().await, 42); // boxed.trigger() returns a DetachableTask, which implements Future
         assert_eq!(fired.load(Ordering::SeqCst), 2);
-        assert_eq!(result, 42);
     }
 
     #[tokio::test]
@@ -911,10 +909,10 @@ mod tests {
     #[tokio::test]
     async fn async_boxed_defuse() {
         let fired = Arc::new(AtomicUsize::new(0));
-        let guard = guard!([f = fired.clone(), _val = 99usize] async move {
+        let boxed = guard!([f = fired.clone(), _val = 99usize] async move {
             f.store(3, Ordering::SeqCst);
-        });
-        let boxed = guard.boxed();
+        })
+        .boxed();
 
         let ctx = boxed.defuse();
         assert_eq!(fired.load(Ordering::SeqCst), 0); // Never executed
@@ -928,10 +926,10 @@ mod tests {
     #[tokio::test]
     async fn async_boxed_deref_mut() {
         let fired = Arc::new(AtomicUsize::new(0));
-        let guard = guard!([f = fired.clone(), mut val = 0usize] async move {
+        let mut boxed = guard!([f = fired.clone(), mut val = 0usize] async move {
             f.store(val, Ordering::SeqCst);
-        });
-        let mut boxed = guard.boxed();
+        })
+        .boxed();
 
         // Test DerefMut on async boxed guard
         boxed.1 = 999;
