@@ -1,5 +1,7 @@
 //! Actions, which define what a guard does when it is triggered or dropped.
 
+use crate::guard::ContextGuard;
+use crate::memory::Own;
 #[cfg(feature = "tokio")]
 use crate::task::DefaultSpawner;
 use crate::task::pinned::Pinned;
@@ -24,6 +26,17 @@ pub trait Action<Context> {
     type Output;
     /// Executes the action using the provided context.
     fn fire(self, context: Context) -> Self::Output;
+
+    /// Does the same with a context that is still in its guard. Only this crate can use [`Own`], so
+    /// all other actions leave this as it is.
+    #[doc(hidden)]
+    #[inline]
+    fn consume(self, context: Own<'_, Context>) -> Self::Output
+    where
+        Self: Sized,
+    {
+        self.fire(context.take())
+    }
 }
 
 // General sync: any closure FnOnce(Context) -> R
@@ -124,8 +137,13 @@ where
 
     #[inline]
     fn fire(self, context: Context) -> Self::Output {
+        ContextGuard::assemble(context, self).trigger()
+    }
+
+    #[inline]
+    fn consume(self, context: Own<'_, Context>) -> Self::Output {
         let Self { spawner, action } = self;
-        let task = Pinned::make(|| action.fire(context).into_future());
+        let task = Pinned::make(|| action.consume(context).into_future());
         DetachableTask::assemble(spawner, task)
     }
 }

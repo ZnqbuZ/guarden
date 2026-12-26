@@ -3,12 +3,12 @@
 pub mod action;
 pub mod boxed;
 
+use crate::memory::Own;
 use crate::task::{BoxTask, TaskSpawner};
 use action::{Action, Exclusive, Infer, Spawn};
 use core::fmt::{self, Debug};
 use core::mem::ManuallyDrop;
 use core::ops::{Deref, DerefMut};
-use core::ptr;
 
 /// RAII guard that owns a context value and executes a closure on drop.
 ///
@@ -93,8 +93,23 @@ impl<Context, A: Action<Context>> ContextGuard<Context, A> {
     /// This bypasses drop-based execution by running the closure eagerly.
     #[inline]
     pub fn trigger(self) -> A::Output {
-        let (context, action) = self.disassemble();
-        action.fire(context)
+        let mut this = ManuallyDrop::new(self);
+        // SAFETY: nobody uses the guard after this.
+        unsafe { this.fire() }
+    }
+
+    /// Fires the action with the context that is in the guard.
+    ///
+    /// # Safety
+    ///
+    /// The guard must not be used again, and not be dropped either.
+    #[inline]
+    unsafe fn fire(&mut self) -> A::Output {
+        // SAFETY: the caller hands over both.
+        unsafe {
+            let context = Own::new(&mut self.context);
+            ManuallyDrop::take(&mut self.action).take().consume(context)
+        }
     }
 
     /// Transforms the guard's action using the provided closure.
@@ -148,6 +163,10 @@ where
     }
 }
 
+// Both parts are only ever moved out by value. This also tells the compiler that nothing points to
+// them, or it would copy a future once more before it moves that to the heap.
+impl<Context, A: Action<Context>> Unpin for ContextGuard<Context, A> {}
+
 impl<Context, A: Action<Context>> Drop for ContextGuard<Context, A> {
     /// Executes the guard closure.
     ///
@@ -191,8 +210,9 @@ impl<Context, A: Action<Context>> Drop for ContextGuard<Context, A> {
     /// could fail.
     #[inline]
     fn drop(&mut self) {
+        // SAFETY: nobody can use the guard after this.
         unsafe {
-            ptr::read(self).trigger();
+            self.fire();
         }
     }
 }

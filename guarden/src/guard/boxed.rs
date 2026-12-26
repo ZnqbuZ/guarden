@@ -31,7 +31,7 @@
 
 use crate::guard::ContextGuard;
 use crate::guard::action::{Action, Detach, Exclusive, Spawn};
-use crate::memory;
+use crate::memory::{self, Own};
 use crate::task::pinned::{Even, Pinned};
 use crate::task::{BoxTask, DetachableTask, TaskSpawner};
 use alloc::boxed::Box;
@@ -132,16 +132,33 @@ pub trait BoxedAction<Context, Output> {
     fn fire(self: Box<Self>, context: Context) -> Output;
 }
 
+/// What boxed guards have in their box: an action that is handed a context that is still in its
+/// guard, like [`Action::consume`].
+trait Erased<Context, Output> {
+    fn consume(self: Box<Self>, context: Own<'_, Context>) -> Output;
+}
+
+/// A [`BoxedAction`], which is handed the context by value.
+#[repr(transparent)]
+struct Custom<A>(A);
+
+impl<Context, Output, A: BoxedAction<Context, Output>> Erased<Context, Output> for Custom<A> {
+    #[inline]
+    fn consume(self: Box<Self>, context: Own<'_, Context>) -> Output {
+        // SAFETY: both have the same layout.
+        let action = unsafe { Box::from_raw(Box::into_raw(self).cast::<A>()) };
+        action.fire(context.take())
+    }
+}
+
 /// A boxed, type-erased action.
-pub struct BoxAction<'a, Context, Output>(
-    Exclusive<Box<dyn BoxedAction<Context, Output> + Send + 'a>>,
-);
+pub struct BoxAction<'a, Context, Output>(Exclusive<Box<dyn Erased<Context, Output> + Send + 'a>>);
 
 impl<'a, Context, Output> BoxAction<'a, Context, Output> {
     /// Boxes a closure or another [`BoxedAction`].
     #[inline]
     pub fn new(action: impl BoxedAction<Context, Output> + Send + 'a) -> Self {
-        Self(Exclusive::new(memory::store(|| action)))
+        Self(Exclusive::new(memory::store(|| Custom(action))))
     }
 }
 
@@ -156,7 +173,12 @@ impl<Context, Output> Action<Context> for BoxAction<'_, Context, Output> {
 
     #[inline]
     fn fire(self, context: Context) -> Self::Output {
-        self.0.take().fire(context)
+        ContextGuard::assemble(context, self).trigger()
+    }
+
+    #[inline]
+    fn consume(self, context: Own<'_, Context>) -> Self::Output {
+        self.0.take().consume(context)
     }
 }
 
@@ -339,7 +361,7 @@ impl<T, Spawner, A, Task> Block<T, Spawner, A, Task> {
             let value = Self::value(this).read();
             let mut this = Box::from_raw(this.cast::<Block<(), Spawner, A, Task>>());
             let place = Block::<U, Spawner, A, Task>::value((&raw mut *this).cast());
-            place.write(next(value));
+            memory::fill(place, || next(value));
             Box::from_raw(Box::into_raw(this).cast())
         }
     }
@@ -360,11 +382,14 @@ impl<T, Spawner, A, Task> Drop for Block<T, Spawner, A, Task> {
 
 impl<Spawner, A, Task> ArmedSpawn<Spawner, A, Task> {
     /// Replaces the action with the task it produces.
-    fn ignite<Context>(self: Box<Self>, context: Context) -> Pin<Box<FiredSpawn<Spawner, A, Task>>>
+    fn ignite<Context>(
+        self: Box<Self>,
+        context: Own<'_, Context>,
+    ) -> Pin<Box<FiredSpawn<Spawner, A, Task>>>
     where
         A: Action<Context, Output: IntoFuture<IntoFuture = Task>>,
     {
-        Box::into_pin(self.map(|action| Even(action.fire(context).into_future())))
+        Box::into_pin(self.map(|action| Even(action.consume(context).into_future())))
     }
 }
 
@@ -421,7 +446,7 @@ impl<Task: ?Sized + BoxedTask> TaskSpawner<Pin<Box<Task>>> for BoxSpawner {
 pub type BoxDetachableTask<'t, Output = ()> =
     DetachableTask<BoxSpawner, Pin<Box<dyn BoxedTask<Output = Output> + Send + 't>>>;
 
-impl<'t, Context, Spawner, A, Task> BoxedAction<Context, BoxDetachableTask<'t, Task::Output>>
+impl<'t, Context, Spawner, A, Task> Erased<Context, BoxDetachableTask<'t, Task::Output>>
     for ArmedSpawn<Spawner, A, Task>
 where
     A: Action<Context, Output: IntoFuture<IntoFuture = Task>>,
@@ -429,7 +454,7 @@ where
     Spawner: TaskSpawner<BoxTask<Task>>,
     FiredSpawn<Spawner, A, Task>: Send + 't,
 {
-    fn fire(self: Box<Self>, context: Context) -> BoxDetachableTask<'t, Task::Output> {
+    fn consume(self: Box<Self>, context: Own<'_, Context>) -> BoxDetachableTask<'t, Task::Output> {
         DetachableTask::assemble(BoxSpawner, self.ignite(context))
     }
 }
@@ -476,15 +501,13 @@ pub type BoxAsyncGuard<'a, Context = (), Output = ()> =
 // region Local
 
 /// Like [`BoxAction`], without having to be `Send`.
-pub struct LocalBoxAction<'a, Context, Output>(
-    Exclusive<Box<dyn BoxedAction<Context, Output> + 'a>>,
-);
+pub struct LocalBoxAction<'a, Context, Output>(Exclusive<Box<dyn Erased<Context, Output> + 'a>>);
 
 impl<'a, Context, Output> LocalBoxAction<'a, Context, Output> {
     /// Boxes a closure or another [`BoxedAction`].
     #[inline]
     pub fn new(action: impl BoxedAction<Context, Output> + 'a) -> Self {
-        Self(Exclusive::new(memory::store(|| action)))
+        Self(Exclusive::new(memory::store(|| Custom(action))))
     }
 }
 
@@ -499,7 +522,12 @@ impl<Context, Output> Action<Context> for LocalBoxAction<'_, Context, Output> {
 
     #[inline]
     fn fire(self, context: Context) -> Self::Output {
-        self.0.take().fire(context)
+        ContextGuard::assemble(context, self).trigger()
+    }
+
+    #[inline]
+    fn consume(self, context: Own<'_, Context>) -> Self::Output {
+        self.0.take().consume(context)
     }
 }
 
@@ -536,7 +564,7 @@ pub type LocalBoxSyncGuard<'a, Context = (), Output = ()> = LocalBoxGuard<'a, Co
 pub type LocalBoxDetachableTask<'t, Output = ()> =
     DetachableTask<BoxSpawner, Pin<Box<dyn BoxedTask<Output = Output> + 't>>>;
 
-impl<'t, Context, Spawner, A, Task> BoxedAction<Context, LocalBoxDetachableTask<'t, Task::Output>>
+impl<'t, Context, Spawner, A, Task> Erased<Context, LocalBoxDetachableTask<'t, Task::Output>>
     for ArmedSpawn<Spawner, A, Task>
 where
     A: Action<Context, Output: IntoFuture<IntoFuture = Task>>,
@@ -544,7 +572,10 @@ where
     Spawner: TaskSpawner<BoxTask<Task>>,
     FiredSpawn<Spawner, A, Task>: 't,
 {
-    fn fire(self: Box<Self>, context: Context) -> LocalBoxDetachableTask<'t, Task::Output> {
+    fn consume(
+        self: Box<Self>,
+        context: Own<'_, Context>,
+    ) -> LocalBoxDetachableTask<'t, Task::Output> {
         DetachableTask::assemble(BoxSpawner, self.ignite(context))
     }
 }
