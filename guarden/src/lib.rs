@@ -993,4 +993,4 @@ mod tests {
 // The examples run on Tokio.
 #[cfg(all(doctest, feature = "tokio"))]
 #[doc = include_str!("../../README.md")]
-struct ReadmeExamples;
+mod readme {}
