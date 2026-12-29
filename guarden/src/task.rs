@@ -8,7 +8,7 @@ pub mod tokio;
 pub use spawner::TaskSpawner;
 
 use crate::guard::ContextGuard;
-use crate::guard::action::Action;
+use crate::guard::action::{Action, SyncView};
 use alloc::boxed::Box;
 use core::fmt::{self, Debug};
 use core::pin::Pin;
@@ -36,8 +36,8 @@ pub type DefaultSpawner = tokio::TokioHandle;
 
 /// What a task needs until it has finished.
 struct DetachableTaskContext<Spawner, Task> {
-    spawner: Spawner,
-    task: Task,
+    spawner: SyncView<Spawner>,
+    task: SyncView<Task>,
 }
 
 struct DetachableTaskGuard;
@@ -50,7 +50,7 @@ impl<Spawner: TaskSpawner<Task>, Task> Action<Option<DetachableTaskContext<Spawn
     #[inline]
     fn fire(self, context: Option<DetachableTaskContext<Spawner, Task>>) {
         if let Some(DetachableTaskContext { spawner, task }) = context {
-            spawner.accept(task);
+            spawner.into_inner().accept(task.into_inner());
         }
     }
 }
@@ -70,6 +70,9 @@ impl<Spawner: TaskSpawner<Task>, Task> Action<Option<DetachableTaskContext<Spawn
 ///
 /// `Task` is exactly what the spawner is handed. It is a [`BoxTask`] unless you choose something
 /// else with [`assemble`](Self::assemble).
+///
+/// A `DetachableTask` is always `Sync`. What it holds does not matter, because a shared reference
+/// only tells whether it has finished.
 ///
 /// # Advantages over `tokio::spawn` + `.await JoinHandle`
 ///
@@ -121,7 +124,10 @@ impl<Spawner: TaskSpawner<Task>, Task> DetachableTask<Spawner, Task> {
     pub fn assemble(spawner: Spawner, task: Task) -> Self {
         DetachableTask {
             guard: ContextGuard::assemble(
-                Some(DetachableTaskContext { spawner, task }),
+                Some(DetachableTaskContext {
+                    spawner: SyncView::new(spawner),
+                    task: SyncView::new(task),
+                }),
                 DetachableTaskGuard,
             ),
         }
@@ -147,7 +153,7 @@ impl<Spawner: TaskSpawner<Task>, Task> DetachableTask<Spawner, Task> {
             .map(|DetachableTaskContext { spawner, task }| {
                 // As `context.task`, the task would leak if this panics.
                 drop(spawner);
-                task
+                task.into_inner()
             })
     }
 }
@@ -159,8 +165,8 @@ impl<Spawner: TaskSpawner<Task>, Task: Future + Unpin> Future for DetachableTask
         // Unless the task is pending, it has to go. A panicking `poll()`, too, must not leave a
         // potentially inconsistent future behind.
         let mut context = ContextGuard::sync(&mut *self.guard, |context| *context = None);
-        let poll =
-            Pin::new(&mut context.as_mut().expect("task polled after completion").task).poll(cx);
+        let task = &mut context.as_mut().expect("task polled after completion").task;
+        let poll = Pin::new(task.as_mut()).poll(cx);
         if poll.is_pending() {
             context.defuse();
         }

@@ -1,13 +1,15 @@
 //! Tasks without a guard, and the box that a spawner is handed.
 
-use guarden::defer;
+use futures_core::future::FusedFuture;
 use guarden::task::pinned::Pinned;
 use guarden::task::{BoxTask, DetachableTask};
+use guarden::{defer, guard};
 use std::cell::Cell;
 use std::future::{Ready, poll_fn, ready};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::Poll;
+use std::thread;
 
 use super::poll_once;
 
@@ -83,4 +85,29 @@ fn the_unit_spawner_drops_detached_tasks() {
     }
     assert!(!completed.get());
     assert_eq!(Rc::strong_count(&token), 1);
+}
+
+#[test]
+fn tasks_can_be_shared_whatever_they_own() {
+    fn check(mut task: impl FusedFuture<Output = i32> + Sync + Unpin) {
+        assert!(!is_terminated(&task));
+        assert_eq!(poll_once(Pin::new(&mut task)), Poll::Ready(42));
+        assert!(is_terminated(&task));
+    }
+    fn is_terminated(task: &(impl FusedFuture + Sync)) -> bool {
+        thread::scope(|scope| scope.spawn(|| task.is_terminated()).join().unwrap())
+    }
+
+    let value = Rc::new(Cell::new(42));
+    let guard = || {
+        let copy = value.clone();
+        guard!(spawner(move |_| drop(copy)) => [value = value.clone()] async move { value.get() })
+    };
+    check(guard().trigger());
+    check(guard().boxed_local().trigger());
+
+    // Without a reference counter, it can be sent, but still not be shared by itself.
+    let value = Cell::new(42);
+    let guard = guard!(spawner(()) => [value] async move { value.get() });
+    check(guard.boxed().trigger());
 }
