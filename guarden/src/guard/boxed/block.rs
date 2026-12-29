@@ -55,19 +55,21 @@ pub type ArmedSpawn<Spawner, A, Task> = Block<A, Spawner, A, Task>;
 pub type FiredSpawn<Spawner, A, Task> = Block<Even<Task>, Spawner, A, Task>;
 
 impl<T, Spawner, A, Task> Block<T, Spawner, A, Task> {
-    /// Where the value is: behind a [`Head`], which there always is enough room for if it is a task,
-    /// or right behind the spawner. Most tasks contain what their action has captured. If both are
-    /// in the same place, nothing has to move.
-    const VALUE: usize = {
-        let place = {
+    /// How many bytes there are in front of the value.
+    ///
+    /// A task is always behind a [`Head`]. An action is there as well if the memory is large enough
+    /// for that, and right behind the spawner otherwise. Most tasks contain what their action has
+    /// captured. If both are in the same place, nothing has to move.
+    const OFFSET: usize = {
+        let offset = {
             // The compiler sorts what is in a task by alignment. The state of the task is a single
             // byte, so it comes last, unless the action has only captured bytes. These leave room
             // for it in front.
             let state = (align_of::<T>() == 1 && size_of::<T>() < size_of::<Task>()) as usize;
             offset_of!(Behind<Head<Spawner>, T>, value) + state
         };
-        if place + size_of::<T>() <= size_of::<Self>() {
-            place
+        if offset + size_of::<T>() <= size_of::<Self>() {
+            offset
         } else {
             offset_of!(Behind<Spawner, T>, value)
         }
@@ -93,11 +95,11 @@ impl<T, Spawner, A, Task> Block<T, Spawner, A, Task> {
     #[inline]
     unsafe fn value(this: *mut Self) -> *mut T {
         const {
-            assert!(Self::VALUE + size_of::<T>() <= size_of::<Self>());
+            assert!(Self::OFFSET + size_of::<T>() <= size_of::<Self>());
             assert!(align_of::<T>() <= align_of::<Self>());
         }
         // SAFETY: the offset is within the block.
-        unsafe { this.byte_add(Self::VALUE).cast() }
+        unsafe { this.byte_add(Self::OFFSET).cast() }
     }
 
     /// Replaces the value with what `next` makes of it, in the same box.
@@ -153,7 +155,7 @@ impl<Spawner, A, Task> FiredSpawn<Spawner, A, Task> {
     /// it.
     unsafe fn free(task: *mut Even<Task>) {
         // SAFETY: the caller guarantees that this is where the block starts.
-        unsafe { memory::free(task.byte_sub(Self::VALUE).cast::<Self>()) }
+        unsafe { memory::free(task.byte_sub(Self::OFFSET).cast::<Self>()) }
     }
 }
 
@@ -193,8 +195,8 @@ mod tests {
         fn measure<Spawner, A, Task>() -> [usize; 3] {
             [
                 size_of::<ArmedSpawn<Spawner, A, Task>>(),
-                ArmedSpawn::<Spawner, A, Task>::VALUE,
-                FiredSpawn::<Spawner, A, Task>::VALUE,
+                ArmedSpawn::<Spawner, A, Task>::OFFSET,
+                FiredSpawn::<Spawner, A, Task>::OFFSET,
             ]
             .map(|bytes| bytes / size_of::<usize>())
         }
@@ -211,8 +213,8 @@ mod tests {
 
         // If there are only bytes, the state of the task is in front of them, unless it has none.
         type Bytes<const N: usize> = [u8; N];
-        let task = FiredSpawn::<(), Bytes<5>, Bytes<6>>::VALUE;
-        assert_eq!(ArmedSpawn::<(), Bytes<5>, Bytes<6>>::VALUE, task + 1);
-        assert_eq!(ArmedSpawn::<(), Bytes<6>, Bytes<6>>::VALUE, task);
+        let task = FiredSpawn::<(), Bytes<5>, Bytes<6>>::OFFSET;
+        assert_eq!(ArmedSpawn::<(), Bytes<5>, Bytes<6>>::OFFSET, task + 1);
+        assert_eq!(ArmedSpawn::<(), Bytes<6>, Bytes<6>>::OFFSET, task);
     }
 }
