@@ -1,6 +1,42 @@
 //! Lints, which must not report code that the user has not written.
 
 use guarden::{guard, guarded};
+use std::pin::pin;
+use std::task::Poll;
+
+use super::poll_once;
+
+// With `forbid`, an `allow` for one of these lints in the generated code is an error.
+#[test]
+#[forbid(
+    clippy::toplevel_ref_arg,
+    non_camel_case_types,
+    non_snake_case,
+    unused_assignments,
+    unused_braces,
+    unused_parens,
+    unused_variables
+)]
+fn macros_can_be_used_where_lints_are_forbidden() {
+    let (name, mut log) = (String::from("db"), Vec::new());
+    {
+        // Nobody has to use what is exported.
+        guarded!([&mut log, name, mut step = 1] log.extend([name.len(), step]));
+    }
+    {
+        guarded!(export(all) => struct [&mut log, mut step = 3] log.push(step));
+    }
+    {
+        guarded!({});
+        guarded!([&mut log] log.push(4));
+    }
+    assert_eq!(log, [2, 1, 3, 4]);
+
+    assert_eq!(guard!([n = 1] sync { n + 1 }).trigger(), 2);
+    assert_eq!(guard!(struct [n = 1] sync { n + 1 }).trigger(), 2);
+    let guard = guard!(spawner(()) => struct [n = 1, m = 2] async move { n + m });
+    assert_eq!(poll_once(pin!(guard.trigger())), Poll::Ready(3));
+}
 
 #[test]
 #[deny(unused_mut)]
