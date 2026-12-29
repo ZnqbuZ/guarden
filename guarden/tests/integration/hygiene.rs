@@ -1,6 +1,6 @@
 //! Names in the generated code, which must not get in the way of those of the user.
 
-use guarden::guarded;
+use guarden::{guard, guarded};
 
 #[test]
 fn test_macro_hygiene() {
@@ -17,4 +17,14 @@ fn test_macro_hygiene() {
             assert_eq!(context, 18);
         }
     }
+}
+
+#[test]
+fn another_derive_can_be_called_debug() {
+    // Imports the trait and the derive.
+    #[allow(unused_imports)]
+    use std::hash::Hash as Debug;
+
+    let guard = guard!(struct [n = 1] sync { n });
+    assert!(format!("{guard:?}").contains("{ n: 1 }"));
 }

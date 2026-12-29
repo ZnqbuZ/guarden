@@ -37,7 +37,7 @@ impl Input {
                             .map(|i| format_ident!("__gCtxFieldType{}", i))
                             .collect::<Vec<_>>();
                         quote! {
-                            #[derive(Debug)]
+                            #[derive(::core::fmt::Debug)]
                             #[allow(non_snake_case, non_camel_case_types)]
                             struct __gCtx<#(#generics),*> {
                                 #(#fields: #generics),*
