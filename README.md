@@ -225,7 +225,7 @@ completion after runtime shutdown, process exit, or a panic in the operation.
 | Create an async guard | Store its context and action; no task is spawned |
 | Call `.trigger()` | Create a `DetachableTask`; no task is spawned yet |
 | Await that task | Poll the future inline and return its output |
-| Poll `&mut task`, e.g. in `select!` | Poll the future inline and keep the task, to await, detach, or reclaim it later |
+| Poll `&mut task`, e.g. in `select!` | Poll the future inline and keep the task, to await, drop, or reclaim it later |
 | Drop an untriggered guard | Create the future and hand it to the spawner |
 | Drop a triggered task, or its pending wait | Hand the unfinished future to the spawner |
 | Call `.defuse()` on the guard | Recover the context without creating the future |
@@ -368,7 +368,7 @@ as with `panic = "abort"` or process exit.
 - [Action](https://docs.rs/guarden/latest/guarden/guard/action/trait.Action.html):
   write a guard's action as your own type, for example to name it in a struct field.
 - [DetachableTask](https://docs.rs/guarden/latest/guarden/task/struct.DetachableTask.html):
-  wrap an existing future, detach it explicitly, or reclaim the pinned future.
+  wrap an existing future, or reclaim the pinned future.
 - [Boxed guards](https://docs.rs/guarden/latest/guarden/guard/boxed/index.html):
   erase action types to store guards in structs or collections, with `.boxed()` or, if
   they are not `Send`, with `.boxed_local()`.

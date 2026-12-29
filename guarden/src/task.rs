@@ -66,7 +66,7 @@ impl<Spawner: TaskSpawner<Task>, Task> Action<Option<DetachableTaskContext<Spawn
 /// Use [`new`](Self::new) or [`assemble`](Self::assemble) to choose a spawner explicitly.
 ///
 /// The task can also be polled by reference, for example as `&mut task` in `select!`,
-/// and be awaited, [detached](Self::detach), or [reclaimed](Self::reclaim) afterwards.
+/// and be awaited, dropped, or [reclaimed](Self::reclaim) afterwards.
 ///
 /// `Task` is exactly what the spawner is handed. It is a [`BoxTask`] unless you choose something
 /// else with [`assemble`](Self::assemble).
@@ -106,7 +106,7 @@ impl<Spawner: TaskSpawner<BoxTask<Task>>, Task> DetachableTask<Spawner, BoxTask<
     /// Creates a detachable task with an explicit spawner, with or without Tokio.
     ///
     /// The task starts in inline polling mode and only moves to `spawner`
-    /// when detached (explicitly or by drop before completion).
+    /// if it is dropped before completion.
     ///
     /// With the `()` spawner, detachment drops the task without scheduling it.
     pub fn new(spawner: Spawner, task: Task) -> Self {
@@ -131,15 +131,6 @@ impl<Spawner: TaskSpawner<Task>, Task> DetachableTask<Spawner, Task> {
                 DetachableTaskGuard,
             ),
         }
-    }
-
-    /// Forces detachment immediately.
-    ///
-    /// If the inner task has not completed yet, it is handed to the configured
-    /// [`TaskSpawner`].
-    #[inline]
-    pub fn detach(self) {
-        self.guard.trigger()
     }
 
     /// Cancels detachment and returns the task back to the caller.
@@ -310,7 +301,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn detach_spawns_the_task_unless_it_is_finished() {
+    async fn dropping_spawns_the_task_unless_it_is_finished() {
         let (value_tx, value_rx) = oneshot::channel::<usize>();
         let (done_tx, done_rx) = oneshot::channel();
         let future = async move {
@@ -319,7 +310,7 @@ mod tests {
         };
 
         // The `JoinHandle` that `tokio::spawn` returns is dropped.
-        DetachableTask::new(tokio::spawn, future).detach();
+        drop(DetachableTask::new(tokio::spawn, future));
         value_tx
             .send(41)
             .expect("detached task should own the receiver");
@@ -327,7 +318,7 @@ mod tests {
 
         let mut task = DetachableTask::new(|_| panic!("nothing is left to spawn"), async { 7 });
         assert_eq!((&mut task).await, 7);
-        task.detach();
+        drop(task);
     }
 
     #[tokio::test]
@@ -342,7 +333,7 @@ mod tests {
         };
 
         let local = tokio::task::LocalSet::new();
-        local.run_until(async { task.detach() }).await;
+        local.run_until(async { drop(task) }).await;
         // Completes once all tasks of the `LocalSet` have.
         local.await;
         assert!(done.get());

@@ -157,9 +157,9 @@ fn boxing_does_not_change_what_async_guards_do() {
 
         drop(new("trigger and drop").trigger());
 
-        let mut task = new("trigger, poll and detach").trigger();
+        let mut task = new("trigger, poll and drop").trigger();
         poll(&mut task);
-        task.detach();
+        drop(task);
 
         let task = new("trigger and reclaim").trigger().reclaim();
         let poll = poll_once(pin!(task.expect("task has not finished")));
@@ -201,7 +201,7 @@ fn boxing_does_not_change_what_async_guards_do() {
             "spawned",
             "started with 1",
             "finished",
-            "trigger, poll and detach",
+            "trigger, poll and drop",
             "started with 1",
             "Pending",
             "spawned",

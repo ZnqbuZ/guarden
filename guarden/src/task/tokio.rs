@@ -168,7 +168,7 @@ mod tests {
         let task = DetachableTask::from(async move { value_tx.send(42) });
 
         let value = tokio_test::block_on(async {
-            task.detach();
+            drop(task);
             value_rx.await
         });
         assert_eq!(value, Ok(42));
