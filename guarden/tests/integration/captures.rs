@@ -1,7 +1,9 @@
 //! What the captures in brackets evaluate to, and what is accessible by their names later.
 
 use guarden::{defer, guard, guarded};
-use std::pin::Pin;
+use std::cell::Cell;
+use std::future::ready;
+use std::pin::{Pin, pin};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::Poll;
@@ -134,6 +136,23 @@ fn export_none_leaves_the_names_alone() {
         assert_eq!(step + 1, 3);
     }
     assert_eq!(total, 5);
+}
+
+#[test]
+fn exported_names_keep_the_surrounding_future_send() {
+    fn send<T: Send>(value: T) -> T {
+        value
+    }
+
+    let future = async {
+        let (a, b) = (Cell::new(1), Cell::new(2));
+        defer!([a] a.set(0));
+        defer!(struct [b] b.set(0));
+        // References to a `Cell` are not `Send`, but these are not used any more after this.
+        a.set(b.get());
+        ready(()).await;
+    };
+    assert_eq!(poll_once(pin!(send(future))), Poll::Ready(()));
 }
 
 #[test]

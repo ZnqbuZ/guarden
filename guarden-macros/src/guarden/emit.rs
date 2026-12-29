@@ -153,12 +153,14 @@ impl Input {
             }));
             quote!(let #patterns = *#name;)
         };
-        // Counts as a use of what is exported, because nobody has to use that.
+        // Counts as a use of what is exported, because nobody has to use that. With a `&` in front
+        // of the names, rustc would keep them for every later `.await`, and a future around the macro
+        // would only be `Send` if the captures are `Sync`.
         let names = exported.iter().map(|capture| &capture.ident);
         quote! {
             let #mut_token #name = #guard;
             #exports
-            #(_ = &#names;)*
+            #(_ = #names;)*
         }
     }
 }
