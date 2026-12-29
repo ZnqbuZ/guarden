@@ -106,13 +106,16 @@ impl Capture {
         }
     }
 
+    /// Whether the variable inside the body is `mut`. In `&mut x`, the reference is instead.
+    pub fn is_mut(&self) -> bool {
+        self.mut_token.is_some() && !matches!(self.source, Source::Borrow(_))
+    }
+
     /// The binding for the value inside the body.
     pub fn var(&self) -> TokenStream {
-        let (mut_token, ident) = (&self.mut_token, &self.ident);
-        match self.source {
-            Source::Borrow(_) => quote!(#ident),
-            _ => quote!(#mut_token #ident),
-        }
+        let mut_token = self.mut_token.filter(|_| self.is_mut());
+        let ident = &self.ident;
+        quote!(#mut_token #ident)
     }
 
     /// The pattern that exports the value as `&T` or `&mut T`.

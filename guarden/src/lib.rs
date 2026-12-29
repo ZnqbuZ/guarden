@@ -139,6 +139,10 @@ pub mod task;
 ///   * `mut arg` (Mutable shorthand capture)
 ///   * `arg` (Immutable shorthand capture)
 ///   * `&mut arg` or `&arg` (Shorthand capture by reference)
+///
+///   With `mut`, the body can change the variable. If the capture is re-exported, the code after
+///   the macro can change it as well. Access through the guard, as in `guard.a += 1`, only needs
+///   a `mut` guard.
 /// * `{ ... }` or `expr` (**Required**): The body of the guard to be executed when triggered. The guard is async if the body evaluates to a `Future`, like an `async` block does, or to anything else that implements `IntoFuture`.
 ///   * `sync { ... }` or `sync move { ... }`: Forces the guard to be evaluated synchronously, whatever the block evaluates to. Needed to return a value from `trigger()`, or if the block [never returns](guarded!#bodies-that-never-return).
 ///
@@ -337,7 +341,7 @@ pub mod task;
 /// {
 ///     guarded! {
 ///         mut guard => struct [
-///             mut a = 5usize,
+///             a = 5usize,
 ///             b = 4usize,
 ///             sink = sink.clone()
 ///         ] {

@@ -38,7 +38,7 @@ use guarden::guard;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
-    let mut work = guard!(struct [mut message = String::from("Hello")] async move {
+    let mut work = guard!(struct [message = String::from("Hello")] async move {
         tokio::task::yield_now().await;
         println!("{message}");
     });
@@ -305,6 +305,9 @@ spawner, call `.reclaim()`.
 Captures support
 `[value, mut state, &config, &mut log, alias = expression, mut buffer = expression]`.
 Initializers run when the guard is created; the body runs when it is triggered or dropped.
+With `mut`, the body can change the variable, and so can the code after the macro if the name
+is exported. You do not need it for access through a named guard, as in `guard.state = 1`:
+there, the guard has to be `mut`.
 
 For `guarded!` and `defer!`, export modes control access from the surrounding scope:
 

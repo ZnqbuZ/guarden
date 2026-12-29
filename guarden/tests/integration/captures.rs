@@ -96,7 +96,7 @@ fn fields_are_exported_like_other_captures() {
     let mut total = 0;
     let name = String::from("a");
     {
-        guarded!(guard => struct [&step, &mut total, name, mut extra = 5] {
+        guarded!(guard => struct [&step, &mut total, name, extra = 5] {
             assert_eq!(name, "a");
             *total += step + extra;
         });

@@ -14,6 +14,7 @@ use super::poll_once;
     non_snake_case,
     unused_assignments,
     unused_braces,
+    unused_mut,
     unused_parens,
     unused_variables
 )]
@@ -21,10 +22,13 @@ fn macros_can_be_used_where_lints_are_forbidden() {
     let (name, mut log) = (String::from("db"), Vec::new());
     {
         // Nobody has to use what is exported.
-        guarded!([&mut log, name, mut step = 1] log.extend([name.len(), step]));
+        guarded!(export(all) => [&mut log, name, mut step = 1] log.extend([name.len(), step]));
     }
     {
-        guarded!(export(all) => struct [&mut log, mut step = 3] log.push(step));
+        guarded!(export(all) => struct [&mut log, mut step = 2] {
+            step += 1;
+            log.push(step);
+        });
     }
     {
         guarded!({});
@@ -40,14 +44,45 @@ fn macros_can_be_used_where_lints_are_forbidden() {
 
 #[test]
 #[deny(unused_mut)]
-fn mut_fields_do_not_warn() {
-    // `mut` marks a capture as editable from outside; a body that only reads it is fine.
-    let mut guard = guard!(struct [mut n = 1usize] { assert_eq!(n, 2); });
+fn a_mut_is_needed_to_change_what_is_exported() {
+    // The bodies only read the variable. The `mut` is for the code behind the macro.
+    let n = 1;
+    guarded!([mut n] assert_eq!(n, 2));
+    *n += 1;
+    guarded!(export(all) => struct [mut m = 1] assert_eq!(m, 3));
+    *m += 2;
+}
+
+#[test]
+#[deny(unfulfilled_lint_expectations)]
+fn a_mut_that_nothing_needs_is_reported() {
+    // A guard gives access to its captures if it is `mut` itself. This does not depend on theirs.
+    #[expect(unused_mut)]
+    let mut guard = guard!(struct [mut n = 1] { assert_eq!(n, 2); });
     guard.n += 1;
     guard.trigger();
 
-    guarded!(mut guard => struct [mut n = 1usize] { assert_eq!(n, 2); });
-    guard.n += 1;
+    #[expect(unused_mut)]
+    {
+        guarded!([mut n = 1] assert_eq!(n, 1));
+    }
+    #[expect(unused_mut)]
+    {
+        guarded!(export(none) => struct [mut n = 1] assert_eq!(n, 1));
+    }
+}
+
+#[test]
+#[deny(unfulfilled_lint_expectations)]
+fn a_variable_that_the_body_does_not_use_is_reported() {
+    #[expect(unused_variables)]
+    drop(guard!([n = 1] {}));
+    let n = 1;
+    #[expect(unused_variables)]
+    {
+        guarded!([mut n] {});
+        *n += 1;
+    }
 }
 
 #[test]

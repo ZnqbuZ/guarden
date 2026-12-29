@@ -68,7 +68,7 @@ fn macro_spawner_replaces_the_default_spawner() {
 fn macro_spawner_works_with_everything_else() {
     let suffix = Rc::new(1usize);
     let mut guard = guard!(
-        spawner(drop) => move struct [mut n = 1usize] async move { n + *suffix }
+        spawner(drop) => move struct [n = 1usize] async move { n + *suffix }
     );
     guard.n += 40;
 

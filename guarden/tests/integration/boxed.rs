@@ -93,7 +93,7 @@ fn boxing_does_not_change_what_sync_guards_do() {
 
     // The closure is `Send`, but the `Rc` it returns is not.
     let guard = |log: Log| {
-        guard!(move [mut n = 1usize] sync {
+        guard!(move [n = 1usize] sync {
             log.add(format!("ran with {n}"));
             Rc::new(n * 10)
         })

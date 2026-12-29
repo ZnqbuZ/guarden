@@ -5,8 +5,8 @@
 //! the names that the macro makes up start with `__guarden_` or `__Guarden`, except for type
 //! parameters, which nobody sees outside of their struct.
 //!
-//! An `allow` in it would be an error for users who forbid the lint. So wherever possible, the code
-//! gives rustc nothing to complain about instead.
+//! There is no `allow` in it, because that is an error for users who forbid the lint. Instead, the
+//! code gives rustc nothing to complain about.
 
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, format_ident, quote, quote_spanned};
@@ -16,6 +16,12 @@ use super::input::Input;
 
 impl Input {
     pub fn expand(&self) -> TokenStream {
+        let exported = self
+            .captures
+            .iter()
+            .filter(|capture| self.export.includes(capture))
+            .collect::<Vec<_>>();
+
         // The expression that creates the guard. It first evaluates the spawner and the captures, in
         // the order in which they are written.
         let guard = {
@@ -79,11 +85,29 @@ impl Input {
                         tuple(vars)
                     }
                 };
-                let body = &self.body;
+                let body = {
+                    // rustc checks whether the body needs the `mut` of its variable. It does not know
+                    // that the same `mut` is also there for what is exported, and would suggest to
+                    // remove it. This assignment never runs, but is a reason for `mut`. It is no use
+                    // of the variable, so rustc still tells if the body does not need that at all.
+                    let edits = exported
+                        .iter()
+                        .filter(|capture| capture.is_mut())
+                        .map(|capture| &capture.ident);
+                    let (brace, body) = &self.body;
+                    let mut block = TokenStream::new();
+                    brace.surround(&mut block, |block| {
+                        block.extend(quote! {
+                            #(if false { #edits = ::core::option::Option::None.unwrap(); })*
+                            #body
+                        });
+                    });
+                    block
+                };
                 // rustc points at the start of the closure, and suggests to add `move` there if the
                 // guard outlives what its body borrows. So put it where the macro accepts `move`.
                 quote_spanned! { Span::mixed_site().located_at(self.span) =>
-                    #move_token |#[allow(unused_mut)] #pattern| #body
+                    #move_token |#pattern| #body
                 }
             };
 
@@ -108,11 +132,6 @@ impl Input {
             return guard;
         };
 
-        let exported = self
-            .captures
-            .iter()
-            .filter(|capture| self.export.includes(capture))
-            .collect::<Vec<_>>();
         // Exporting a `mut` capture goes through `DerefMut`, which takes a `mut` guard.
         let export_mut = exported.iter().find_map(|capture| capture.mut_token);
         let mut_token = mut_token.or(export_mut);

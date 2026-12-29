@@ -1,7 +1,6 @@
 //! The parsed input of the macro, which the code is generated from.
 
 use proc_macro2::{Span, TokenStream, TokenTree};
-use quote::quote;
 use syn::parse::{Parse, ParseStream};
 use syn::token::{Brace, Bracket, Paren};
 use syn::{Error, Expr, Ident, Result, Token, braced, bracketed, parenthesized};
@@ -23,8 +22,8 @@ pub struct Input {
     pub captures: Vec<Capture>,
     /// The body is a `sync` block.
     pub sync_token: Option<kw::sync>,
-    /// The body, as the block of a closure.
-    pub body: TokenStream,
+    /// The body: the braces of a block, and what is between them.
+    pub body: (Brace, TokenStream),
 }
 
 impl Parse for Input {
@@ -66,7 +65,11 @@ impl Parse for Input {
                 }
                 input.parse::<Token![=>]>()?;
             }
-            (mode, export.unwrap_or_default(), spawner)
+            let export = match mode {
+                Mode::Stmt(..) => export.unwrap_or_default(),
+                Mode::Expr => Export::None,
+            };
+            (mode, export, spawner)
         };
 
         let move_token = input.parse::<Option<Token![move]>>()?;
@@ -116,20 +119,22 @@ impl Parse for Input {
             (sync_token, move_token.or(block_move))
         };
 
-        // A block stays as it is, or rustc would report the user's own braces as unused. Only one
-        // with inner attributes needs another around it: they are an error in the block of a
-        // closure.
-        let body = {
+        // A block keeps its braces and gets no others around it, or rustc would report the user's
+        // own as unused. The exception are blocks with inner attributes: these are an error in the
+        // block of a closure.
+        let body = 'body: {
             let rest = input.fork();
             let body = input.parse()?;
             // This also finds the block in a `$body:block` or `$body:expr` of another macro,
             // because syn looks through the invisible group around it.
-            let block = rest.peek(Brace) && {
+            if rest.peek(Brace) {
                 let content;
-                braced!(content in rest);
-                rest.is_empty() && !(content.peek(Token![#]) && content.peek2(Token![!]))
-            };
-            if block { body } else { quote!({ #body }) }
+                let brace = braced!(content in rest);
+                if rest.is_empty() && !(content.peek(Token![#]) && content.peek2(Token![!])) {
+                    break 'body (brace, content.parse()?);
+                }
+            }
+            (Brace::default(), body)
         };
 
         Ok(Self {

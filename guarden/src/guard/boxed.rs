@@ -694,7 +694,7 @@ mod tests {
 
     #[test]
     fn sync_boxed_deref_mut() {
-        let mut boxed = guard!([mut a = 5usize, b = 10usize] sync {
+        let mut boxed = guard!([a = 5usize, b = 10usize] sync {
             assert_eq!(a, 100);
             assert_eq!(b, 10);
         })
@@ -926,7 +926,7 @@ mod tests {
     #[tokio::test]
     async fn async_boxed_deref_mut() {
         let fired = Arc::new(AtomicUsize::new(0));
-        let mut boxed = guard!([f = fired.clone(), mut val = 0usize] async move {
+        let mut boxed = guard!([f = fired.clone(), val = 0usize] async move {
             f.store(val, Ordering::SeqCst);
         })
         .boxed();
