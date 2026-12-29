@@ -3,9 +3,7 @@
 //! [`Own`] hands on a value without moving it. The functions put values into memory on the heap, and
 //! free such memory.
 
-use alloc::alloc::dealloc;
 use alloc::boxed::Box;
-use core::alloc::Layout;
 use core::mem::{ManuallyDrop, MaybeUninit};
 use core::slice;
 
@@ -100,9 +98,6 @@ pub unsafe fn fill<T, F: FnOnce() -> T>(place: *mut T, value: F) {
 /// The memory must be that of a box, and must not be used again.
 #[inline]
 pub unsafe fn free<T>(memory: *mut T) {
-    let layout = Layout::new::<T>();
-    if layout.size() != 0 {
-        // SAFETY: this is how boxes allocate, unless their value has no size.
-        unsafe { dealloc(memory.cast(), layout) }
-    }
+    // SAFETY: the caller hands over the memory of a box. It needs no value for this type.
+    drop(unsafe { Box::from_raw(memory.cast::<MaybeUninit<T>>()) });
 }
