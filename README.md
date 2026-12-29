@@ -317,9 +317,13 @@ For `guarded!` and `defer!`, export modes control access from the surrounding sc
 | `export(all)` | All captures, including initialized ones, are exposed as references under their capture names |
 | `export(none)` | No local names are exported; access the captures through a named guard |
 
-Captures are moved into the guard, except for `&value` and `&mut value`, which borrow:
-you own the value again once the guard is gone. Write `[state = &mut state]` to borrow
-without shadowing the name.
+Captures in the brackets are moved into the guard, except for `&value` and `&mut value`,
+which borrow: you own the value again once the guard is gone. Write `[state = &mut state]`
+to borrow without shadowing the name.
+
+The body can also use variables that are not in the brackets. As in any closure, it borrows
+them if it can. Write `move`, or an `async move` or `sync move` block, to move them into the
+guard.
 
 The guard keeps its captures in a tuple, in the order in which they are written. With
 `struct [a, b]`, they are the fields of a struct instead: `guard.a` and `guard.b`.

@@ -130,8 +130,8 @@ pub mod task;
 ///   > (`a = &mut a`) or use `export(none)`.
 ///
 /// * `spawner(expr)` (**Optional**): Detaches an async guard to this [`TaskSpawner`](task::TaskSpawner) instead of the default one. Required if the `tokio` feature is off, which leaves no default. It can be a closure that takes the pinned future. The future only has to meet the bounds of the given spawner: with `tokio::task::spawn_local`, for example, it does not have to be `Send`. Cannot be combined with a `sync` block.
-/// * `[mut] guard` (**Optional**): The name of the variable to which the guard will be bound. Can be prefixed with `mut` to allow mutable access to the guard. If omitted, a default hidden variable is used, and the guard will be automatically triggered at the end of the current scope.
-/// * `move` (**Optional**): Forces the underlying closure to take ownership of the captured variables. Implied by a body that is an `async move` or `sync move` block.
+/// * `[mut] guard` (**Optional**): The name of the variable to which the guard will be bound. Can be prefixed with `mut` to allow mutable access to the guard. Without a name, nothing can access the guard before it runs at the end of the scope.
+/// * `move` (**Optional**): Lets the guard own all variables that the body uses without capturing them in the brackets. Otherwise, the body borrows them if it can, like any closure. Captures in the brackets are always owned. Implied by a body that is an `async move` or `sync move` block.
 /// * `struct` (**Optional**): Makes the captured variables the fields of a local struct instead of a tuple. With `struct [a, b]`, they can be accessed as `guard.a` and `guard.b` via `Deref`/`DerefMut` of the guard.
 /// * `[ ... captures ... ]` (**Optional**): A comma-separated list of context variables to capture and make available within the guard. Supports:
 ///   * `mut arg = expr` (Mutable initialization)
@@ -423,17 +423,9 @@ macro_rules! guarded {
 /// > **Syntax Order:** `spawner(...) => move struct [ ... captures ... ] body`.
 /// > Without a spawner, leave out the `=>` as well.
 ///
-/// * `spawner(expr)` (**Optional**): Detaches an async guard to this [`TaskSpawner`](task::TaskSpawner) instead of the default one. Required if the `tokio` feature is off, which leaves no default. It can be a closure that takes the pinned future. The future only has to meet the bounds of the given spawner: with `tokio::task::spawn_local`, for example, it does not have to be `Send`. Cannot be combined with a `sync` block.
-/// * `move` (**Optional**): Forces the underlying closure to take ownership of the captured variables. Implied by a body that is an `async move` or `sync move` block.
-/// * `struct` (**Optional**): Makes the captured variables the fields of a local struct instead of a tuple. With `struct [a, b]`, they can be accessed as `guard.a` and `guard.b` via `Deref`/`DerefMut` of the guard.
-/// * `[ ... captures ... ]` (**Optional**): A comma-separated list of context variables to capture and make available within the guard. Supports:
-///   * `mut arg = expr` (Mutable initialization)
-///   * `arg = expr` (Immutable initialization)
-///   * `mut arg` (Mutable shorthand capture)
-///   * `arg` (Immutable shorthand capture)
-///   * `&mut arg` or `&arg` (Shorthand capture by reference)
-/// * `{ ... }` or `expr` (**Required**): The body of the guard to be executed when triggered. The guard is async if the body evaluates to a `Future`, like an `async` block does, or to anything else that implements `IntoFuture`.
-///   * `sync { ... }` or `sync move { ... }`: Forces the guard to be evaluated synchronously, whatever the block evaluates to. Needed to return a value from `trigger()`, or if the block [never returns](guarded!#bodies-that-never-return).
+/// Everything means the same as in [`guarded!`](guarded!#options). There is neither a name nor an
+/// `export(...)`, because the guard is a value. You can bind it with `let` and access its captures
+/// through it.
 ///
 /// #### Block body + trailing comma inits + trigger()
 /// ```rust
