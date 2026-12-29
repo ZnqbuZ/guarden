@@ -222,7 +222,9 @@ where
 {
     #[inline]
     fn fire(self: Box<Self>, context: Context) -> Output {
-        // Moving a closure that fits into registers is free, and calls it directly.
+        // Moving a closure that fits into registers is free, and calls it directly. At the levels
+        // `s` and `z`, this saves a copy of the context. At 3, for which the copy tests are, the
+        // compiler does the same by itself.
         if size_of::<Self>() <= 2 * size_of::<usize>() {
             (*self)(context)
         } else {
