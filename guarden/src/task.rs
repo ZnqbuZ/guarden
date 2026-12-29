@@ -146,6 +146,9 @@ impl<Spawner: TaskSpawner<Task>, Task> DetachableTask<Spawner, Task> {
     ///
     /// This is useful when you need to move execution ownership elsewhere
     /// manually. Returns `None` if the task has already completed.
+    ///
+    /// The spawner is dropped right away. That of a [boxed guard](crate::guard::boxed), however, is
+    /// in the same memory as the task, so it is only dropped together with it.
     #[inline]
     pub fn reclaim(self) -> Option<Task> {
         self.guard
