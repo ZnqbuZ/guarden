@@ -23,9 +23,10 @@ execute the action, let scope exit trigger it, or cancel it and take your values
   or named guard fields. `.defuse()` cancels the action and gives the context back.
 - **The same guard lifecycle for sync and async.** Drop it for automatic cleanup,
   or `.trigger()` it explicitly; async triggers return an awaitable task.
-- **Small, explicit costs.** Sync guards need no heap allocation of their own.
-  Async tasks use one pinned allocation; boxed async guards reuse one allocation
-  for the action and its future.
+- **As cheap as careful handwritten code.** A sync guard costs no more than a type whose
+  `Drop` takes its fields by value, and does not allocate. An async guard allocates once,
+  and awaiting it does not go through the scheduler, unlike `tokio::spawn(...).await`.
+  After `.boxed()`, the action and its future still share this one allocation.
 - **Runtime-independent core.** Sync guards and custom-spawner tasks work with
   `no_std` + `alloc`. Tokio supplies the default adapter; other executors plug in
   through `TaskSpawner`. Without Tokio, async guards have to name their spawner, so
