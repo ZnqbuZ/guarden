@@ -419,6 +419,14 @@ pub type LocalBoxSyncGuard<'a, Context = (), Output = ()> = LocalBoxGuard<'a, Co
 pub type LocalBoxDetachableTask<'t, Output = ()> =
     DetachableTask<BoxSpawner, Pin<Box<dyn BoxedTask<Output = Output> + 't>>>;
 
+/// Keeps the box, and only forgets that it is `Send`.
+impl<'t, Output> From<BoxDetachableTask<'t, Output>> for LocalBoxDetachableTask<'t, Output> {
+    #[inline]
+    fn from(task: BoxDetachableTask<'t, Output>) -> Self {
+        task.map(|task| task as _)
+    }
+}
+
 impl<'t, Context, Spawner, A, Task> Erased<Context, LocalBoxDetachableTask<'t, Task::Output>>
     for ArmedSpawn<Spawner, A, Task>
 where
@@ -476,15 +484,7 @@ where
 {
     #[inline]
     fn from(action: BoxAction<'a, Context, BoxDetachableTask<'t, Output>>) -> Self {
-        Self::new(|context| {
-            LocalBoxDetachableTask::assemble(
-                BoxSpawner,
-                action
-                    .fire(context)
-                    .reclaim()
-                    .expect("task has not finished"),
-            )
-        })
+        Self::new(|context| action.fire(context).into())
     }
 }
 

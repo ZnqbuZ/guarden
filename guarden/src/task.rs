@@ -159,6 +159,23 @@ impl<Spawner: TaskSpawner<Task>, Task> DetachableTask<Spawner, Task> {
                 task.into_inner()
             })
     }
+
+    /// Turns the task into one of another type. A finished one stays finished.
+    #[inline]
+    pub(crate) fn map<T>(self, f: impl FnOnce(Task) -> T) -> DetachableTask<Spawner, T>
+    where
+        Spawner: TaskSpawner<T>,
+    {
+        DetachableTask {
+            guard: ContextGuard::assemble(
+                self.guard.defuse().map(|context| DetachableTaskContext {
+                    spawner: context.spawner,
+                    task: SyncView::new(f(context.task.into_inner())),
+                }),
+                DetachableTaskGuard,
+            ),
+        }
+    }
 }
 
 impl<Spawner: TaskSpawner<Task>, Task: Future + Unpin> Future for DetachableTask<Spawner, Task> {

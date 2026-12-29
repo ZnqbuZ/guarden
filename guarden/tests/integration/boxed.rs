@@ -1,5 +1,6 @@
 //! Boxed guards, which must do the same as those that are not boxed.
 
+use futures_core::future::FusedFuture;
 use guarden::guard;
 use guarden::guard::ContextGuard;
 use guarden::guard::action::{Action, Detach};
@@ -440,6 +441,22 @@ fn boxed_guards_fit_in_with_local_ones() {
         assert_eq!(poll_once(Pin::new(&mut guard.trigger())), Poll::Ready(()));
     }
     assert_eq!(sum.get(), 3);
+}
+
+#[test]
+fn guards_of_finished_tasks_can_become_local() {
+    let guard = || -> BoxAsyncGuard<'static> {
+        let mut task = guard!(spawner(()) => async move {}).boxed().trigger();
+        assert!(poll_once(Pin::new(&mut task)).is_ready());
+        guard!(move sync { task }).boxed()
+    };
+
+    drop(guard());
+    assert!(guard().trigger().is_terminated());
+
+    let local = || -> LocalBoxAsyncGuard<'_> { guard().boxed_local() };
+    drop(local());
+    assert!(local().trigger().is_terminated());
 }
 
 #[test]
