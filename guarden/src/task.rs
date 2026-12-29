@@ -5,8 +5,6 @@ mod spawner;
 #[cfg(feature = "tokio")]
 pub mod tokio;
 
-#[cfg(feature = "tokio")]
-pub use spawner::DefaultSpawner;
 pub use spawner::TaskSpawner;
 
 use crate::guard::ContextGuard;
@@ -30,6 +28,11 @@ use pinned::Pinned;
 /// [boxed guard](crate::guard::boxed) shares its memory with other things. [`Pinned::pin`] creates
 /// such a task, and [`Pinned::take`] takes it out again.
 pub type BoxTask<Task> = Pin<Box<Pinned<Task>>>;
+
+/// The spawner of async guards and tasks that do not name one: it spawns detached tasks on the
+/// current runtime. Without Tokio, there is no default.
+#[cfg(feature = "tokio")]
+pub type DefaultSpawner = tokio::TokioHandle;
 
 /// What a task needs until it has finished.
 struct DetachableTaskContext<Spawner, Task> {
@@ -146,20 +149,6 @@ impl<Spawner: TaskSpawner<Task>, Task> DetachableTask<Spawner, Task> {
                 drop(spawner);
                 task
             })
-    }
-}
-
-/// Creates a task with [`DefaultSpawner`]. Awaiting it polls inline.
-#[cfg(feature = "tokio")]
-impl<Task> From<Task> for DetachableTask<DefaultSpawner, BoxTask<Task::IntoFuture>>
-where
-    Task: IntoFuture,
-    Task::IntoFuture: Send + 'static,
-    <Task::IntoFuture as Future>::Output: Send + 'static,
-{
-    #[inline]
-    fn from(value: Task) -> Self {
-        DetachableTask::new(DefaultSpawner::default(), value.into_future())
     }
 }
 

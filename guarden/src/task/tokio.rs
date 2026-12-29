@@ -1,6 +1,6 @@
 //! Hands detached tasks to [Tokio](https://tokio.rs).
 
-use super::TaskSpawner;
+use super::{BoxTask, DefaultSpawner, DetachableTask, TaskSpawner};
 use tokio::runtime::Handle;
 
 /// Spawns detached tasks onto the runtime of the handle, whatever the current one is.
@@ -76,5 +76,18 @@ where
             Some(handle) => handle.accept(task),
             None => drop(tokio::spawn(task)),
         }
+    }
+}
+
+/// Creates a task with [`DefaultSpawner`]. Awaiting it polls inline.
+impl<Task> From<Task> for DetachableTask<DefaultSpawner, BoxTask<Task::IntoFuture>>
+where
+    Task: IntoFuture,
+    Task::IntoFuture: Send + 'static,
+    <Task::IntoFuture as Future>::Output: Send + 'static,
+{
+    #[inline]
+    fn from(value: Task) -> Self {
+        DetachableTask::new(DefaultSpawner::default(), value.into_future())
     }
 }

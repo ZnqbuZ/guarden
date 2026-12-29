@@ -1,8 +1,5 @@
 //! Spawners, which decide what happens to a detached task.
 
-#[cfg(feature = "tokio")]
-use super::tokio::TokioHandle;
-
 /// Handles a detached task produced by [`DetachableTask`](super::DetachableTask).
 ///
 /// Implement this trait to integrate with a runtime or custom executor.
@@ -83,8 +80,3 @@ impl<Task> TaskSpawner<Task> for () {
         drop(task);
     }
 }
-
-/// The spawner of async guards and tasks that do not name one: it spawns detached tasks on the
-/// current runtime. Without Tokio, there is no default.
-#[cfg(feature = "tokio")]
-pub type DefaultSpawner = TokioHandle;
