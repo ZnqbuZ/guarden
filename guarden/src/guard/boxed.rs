@@ -494,7 +494,7 @@ pub type LocalBoxAsyncGuard<'a, Context = (), Output = ()> =
 
 // endregion
 
-#[cfg(all(test, feature = "tokio"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::guard;
@@ -618,7 +618,7 @@ mod tests {
                 closed.fetch_add(1, Ordering::SeqCst);
             })
             .boxed(),
-            stopped: guard!(async move {
+            stopped: guard!(spawner(()) => async move {
                 stopped.fetch_add(2, Ordering::SeqCst);
             })
             .boxed(),
@@ -632,7 +632,7 @@ mod tests {
 
     #[tokio::test]
     async fn async_guard_does_not_reserve_space_for_its_future() {
-        let guard = guard!([seed = 1u8] async move {
+        let guard = guard!(spawner(()) => [seed = 1u8] async move {
             let buffer = [seed; 4096];
             tokio::task::yield_now().await;
             assert_eq!(buffer.len(), 4096);
@@ -646,7 +646,7 @@ mod tests {
     async fn async_boxed_drop() {
         let fired = Arc::new(AtomicUsize::new(0));
         {
-            let _boxed = guard!([f = fired.clone()] async move {
+            let _boxed = guard!(spawner(tokio::spawn) => [f = fired.clone()] async move {
                 f.store(1, Ordering::SeqCst);
             })
             .boxed();
@@ -660,7 +660,7 @@ mod tests {
     #[tokio::test]
     async fn async_boxed_trigger() {
         let fired = Arc::new(AtomicUsize::new(0));
-        let boxed = guard!([f = fired.clone()] async move {
+        let boxed = guard!(spawner(()) => [f = fired.clone()] async move {
             f.store(2, Ordering::SeqCst);
             42
         })
@@ -672,7 +672,7 @@ mod tests {
 
     #[tokio::test]
     async fn async_boxed_trigger_inside_spawned_task() {
-        let boxed = guard!([n = 41usize] async move { n + 1 }).boxed();
+        let boxed = guard!(spawner(()) => [n = 41usize] async move { n + 1 }).boxed();
 
         // `tokio::spawn` only accepts this if the triggered task is `Send`.
         let result = tokio::spawn(async move { boxed.trigger().await }).await;
@@ -683,7 +683,7 @@ mod tests {
     async fn async_boxed_accepts_non_sync_future() {
         // `Send` but not `Sync`, like the futures behind `BoxFuture` or `#[async_trait]`.
         let inner: Pin<Box<dyn Future<Output = usize> + Send>> = Box::pin(async { 41 });
-        let boxed = guard!([inner] async move { inner.await + 1 }).boxed();
+        let boxed = guard!(spawner(()) => [inner] async move { inner.await + 1 }).boxed();
 
         assert_eq!(boxed.trigger().await, 42);
     }
@@ -692,7 +692,7 @@ mod tests {
     async fn async_boxed_accepts_non_sync_closure() {
         let inner: Pin<Box<dyn Future<Output = usize> + Send>> = Box::pin(async { 41 });
         // Without brackets, `inner` belongs to the closure instead of the context.
-        let boxed = guard!(async move { inner.await + 1 }).boxed();
+        let boxed = guard!(spawner(()) => async move { inner.await + 1 }).boxed();
 
         assert_eq!(boxed.trigger().await, 42);
     }
@@ -716,12 +716,13 @@ mod tests {
         }
 
         let dropped = Arc::new(AtomicUsize::new(0));
-        let boxed = guard!([counter = CountDrop(dropped.clone())] async move {
-            tokio::task::yield_now().await;
-            let _counter = &counter;
-            panic!("panic during inline poll");
-        })
-        .boxed();
+        let boxed =
+            guard!(spawner(tokio::spawn) => [counter = CountDrop(dropped.clone())] async move {
+                tokio::task::yield_now().await;
+                let _counter = &counter;
+                panic!("panic during inline poll");
+            })
+            .boxed();
 
         let result = tokio::spawn(async move { boxed.trigger().await }).await;
         assert!(result.unwrap_err().is_panic());
@@ -731,10 +732,11 @@ mod tests {
     #[tokio::test]
     async fn async_boxed_defuse() {
         let fired = Arc::new(AtomicUsize::new(0));
-        let boxed = guard!([f = fired.clone(), _val = 99usize] async move {
-            f.store(3, Ordering::SeqCst);
-        })
-        .boxed();
+        let boxed =
+            guard!(spawner(tokio::spawn) => [f = fired.clone(), _val = 99usize] async move {
+                f.store(3, Ordering::SeqCst);
+            })
+            .boxed();
 
         let ctx = boxed.defuse();
         assert_eq!(fired.load(Ordering::SeqCst), 0); // Never executed
@@ -748,7 +750,7 @@ mod tests {
     #[tokio::test]
     async fn async_boxed_deref_mut() {
         let fired = Arc::new(AtomicUsize::new(0));
-        let mut boxed = guard!([f = fired.clone(), val = 0usize] async move {
+        let mut boxed = guard!(spawner(()) => [f = fired.clone(), val = 0usize] async move {
             f.store(val, Ordering::SeqCst);
         })
         .boxed();

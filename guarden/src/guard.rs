@@ -245,7 +245,7 @@ impl<Context: Debug, A: Action<Context>> Debug for ContextGuard<Context, A> {
     }
 }
 
-#[cfg(all(test, feature = "tokio"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -339,7 +339,7 @@ mod tests {
     #[tokio::test]
     async fn async_disassemble() {
         let state = Arc::new(AtomicUsize::new(0));
-        let guard = ContextGuard::new(state.clone(), |s| async move {
+        let guard = ContextGuard::with_spawner(state.clone(), (), |s| async move {
             s.fetch_add(1, Ordering::SeqCst);
         });
 
@@ -353,7 +353,7 @@ mod tests {
     #[tokio::test]
     async fn async_defuse() {
         let state = Arc::new(AtomicUsize::new(0));
-        let guard = ContextGuard::new(state.clone(), |s| async move {
+        let guard = ContextGuard::with_spawner(state.clone(), tokio::spawn, |s| async move {
             s.fetch_add(1, Ordering::SeqCst);
         });
 
@@ -367,7 +367,7 @@ mod tests {
     #[tokio::test]
     async fn async_trigger() {
         let state = Arc::new(AtomicUsize::new(0));
-        let guard = ContextGuard::new(state.clone(), |s| async move {
+        let guard = ContextGuard::with_spawner(state.clone(), (), |s| async move {
             s.fetch_add(1, Ordering::SeqCst);
             "async_result"
         });
@@ -380,7 +380,7 @@ mod tests {
     async fn async_map() {
         let state = Arc::new(AtomicUsize::new(0));
 
-        let guard = ContextGuard::new(state.clone(), |s| async move {
+        let guard = ContextGuard::with_spawner(state.clone(), (), |s| async move {
             s.fetch_add(1, Ordering::SeqCst);
         });
 

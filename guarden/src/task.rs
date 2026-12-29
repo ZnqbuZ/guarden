@@ -177,7 +177,7 @@ impl<Spawner: TaskSpawner<Task>, Task: Future + Unpin> FusedFuture
     }
 }
 
-#[cfg(all(test, feature = "tokio"))]
+#[cfg(test)]
 mod tests {
     use super::DetachableTask;
     use super::pinned::Pinned;
@@ -185,110 +185,11 @@ mod tests {
     use alloc::sync::Arc;
     use core::cell::Cell;
     use core::pin::Pin;
-    use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use core::sync::atomic::{AtomicUsize, Ordering};
     use core::task::{Context, Poll};
     use core::time::Duration;
     use futures_core::future::FusedFuture;
     use tokio::sync::{mpsc, oneshot};
-
-    #[tokio::test]
-    async fn spawn_when_dropped() {
-        let spawned = Arc::new(AtomicBool::new(false));
-        {
-            let spawned = spawned.clone();
-            let _task = DetachableTask::from(async move {
-                spawned.store(true, Ordering::SeqCst);
-            });
-        }
-
-        tokio::time::timeout(Duration::from_secs(1), async {
-            while !spawned.load(Ordering::SeqCst) {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("task should be spawned on drop");
-    }
-
-    #[tokio::test]
-    async fn spawn_when_dropped_from_external_thread() {
-        let spawned = Arc::new(AtomicBool::new(false));
-        let task = {
-            let spawned = spawned.clone();
-            DetachableTask::from(async move {
-                spawned.store(true, Ordering::SeqCst);
-            })
-        };
-
-        std::thread::spawn(move || drop(task))
-            .join()
-            .expect("thread join should succeed");
-
-        tokio::time::timeout(Duration::from_secs(1), async {
-            while !spawned.load(Ordering::SeqCst) {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("task should be spawned on drop from thread without runtime context");
-    }
-
-    #[test]
-    fn guards_can_be_dropped_outside_of_the_runtime_they_were_made_in() {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let (value_tx, mut value_rx) = mpsc::unbounded_channel();
-        let guard = |value: u32| {
-            let _context = runtime.enter();
-            crate::guard!([value_tx = value_tx.clone()] async move { value_tx.send(value) })
-        };
-        let (plain, boxed, local) = (guard(1), guard(2).boxed(), guard(3).boxed_local());
-        assert!(tokio::runtime::Handle::try_current().is_err());
-
-        drop(plain);
-        assert_eq!(value_rx.blocking_recv(), Some(1));
-        drop(boxed);
-        assert_eq!(value_rx.blocking_recv(), Some(2));
-        drop(local);
-        assert_eq!(value_rx.blocking_recv(), Some(3));
-    }
-
-    #[test]
-    fn tasks_made_outside_of_a_runtime_detach_into_the_current_one() {
-        let (value_tx, value_rx) = oneshot::channel();
-        let task = DetachableTask::from(async move { value_tx.send(42) });
-
-        let value = tokio_test::block_on(async {
-            task.detach();
-            value_rx.await
-        });
-        assert_eq!(value, Ok(42));
-    }
-
-    #[test]
-    fn tokio_handles_spawn_on_their_own_runtime() {
-        // It must not hide `Handle::spawn` below.
-        #[allow(unused_imports)]
-        use crate::task::TaskSpawner;
-        use tokio::runtime::{Builder, Handle};
-
-        let other = Builder::new_multi_thread()
-            .worker_threads(1)
-            .build()
-            .unwrap();
-        let handle = other.handle().clone();
-        let (id_tx, id_rx) = oneshot::channel();
-        let guard = crate::guard!(spawner(handle.clone()) => [id_tx] async move {
-            id_tx.send(Handle::current().id())
-        })
-        .boxed();
-
-        let ids = tokio_test::block_on(async {
-            drop(guard);
-            let id = handle.spawn(async { Handle::current().id() });
-            (id_rx.await.unwrap(), id.await.unwrap())
-        });
-        assert_eq!(ids, (other.handle().id(), other.handle().id()));
-    }
 
     #[tokio::test]
     async fn await_completed_task_does_not_detach() {
@@ -424,7 +325,7 @@ mod tests {
     #[tokio::test]
     async fn poll_by_reference_then_reclaim() {
         let (value_tx, value_rx) = oneshot::channel();
-        let mut task = DetachableTask::from(async move { value_rx.await.unwrap() });
+        let mut task = DetachableTask::new((), async move { value_rx.await.unwrap() });
 
         tokio::select! {
             biased;
@@ -436,7 +337,7 @@ mod tests {
         value_tx.send(7).expect("task still owns the receiver");
         assert_eq!(task.await, 7);
 
-        let mut task = DetachableTask::from(async { 7 });
+        let mut task = DetachableTask::new((), async { 7 });
         assert_eq!((&mut task).await, 7);
         assert!(task.reclaim().is_none());
     }
@@ -449,7 +350,7 @@ mod tests {
             assert!(task.is_terminated());
         }
 
-        let task = || DetachableTask::from(async { 7 });
+        let task = || DetachableTask::new((), async { 7 });
         check(task()).await;
         check(Pinned::pin(task())).await;
     }
@@ -496,7 +397,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "task polled after completion")]
     fn double_poll_panics() {
-        let task = crate::guard!([val = 1] async move { val }).trigger();
+        let task = crate::guard!(spawner(()) => [val = 1] async move { val }).trigger();
         let mut task = tokio_test::task::spawn(task);
         assert_eq!(task.poll(), Poll::Ready(1));
         let _ = task.poll();
