@@ -43,7 +43,7 @@ impl Parse for Mode {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
         kw::parse! {
             input;
-            stmt => Self::Stmt(None, format_ident!("__guard")),
+            stmt => Self::Stmt(None, format_ident!("__guarden_guard")),
             expr => Self::Expr,
         }
     }

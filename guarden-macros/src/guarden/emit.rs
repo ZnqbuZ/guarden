@@ -1,4 +1,9 @@
 //! The code that the input expands to: an expression, or a statement that also exports captures.
+//!
+//! The variables in it are invisible to the user, and the other way round. Constants and types are
+//! not. If a constant were called `context`, a pattern `context` would only match its value. So
+//! the names that the macro makes up start with `__guarden_` or `__Guarden`, except for type
+//! parameters, which nobody sees outside of their struct.
 
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote, quote_spanned};
@@ -15,7 +20,7 @@ impl Input {
                 (Some(_), _) => (None, None, quote!(sync)),
                 (None, Some(spawner)) => (
                     Some(quote!(#spawner,)),
-                    Some(quote!(__spawner,)),
+                    Some(quote!(__guarden_spawner,)),
                     quote!(with_spawner),
                 ),
                 (None, None) => (None, None, quote!(new)),
@@ -33,25 +38,25 @@ impl Input {
                     .collect::<Vec<_>>();
                 (
                     Some({
-                        let generics = (0..fields.len())
-                            .map(|i| format_ident!("__gCtxFieldType{}", i))
+                        let Types = (0..fields.len())
+                            .map(|i| format_ident!("T{}", i))
                             .collect::<Vec<_>>();
                         quote! {
                             #[derive(::core::fmt::Debug)]
-                            #[allow(non_snake_case, non_camel_case_types)]
-                            struct __gCtx<#(#generics),*> {
-                                #(#fields: #generics),*
+                            #[allow(non_snake_case)]
+                            struct __GuardenContext<#(#Types),*> {
+                                #(#fields: #Types),*
                             }
                         }
                     }),
                     quote! {{
                         #[allow(unused_parens)]
-                        let (#(#fields),*) = __context;
-                        __gCtx { #(#fields),* }
+                        let (#(#fields),*) = __guarden_context;
+                        __GuardenContext { #(#fields),* }
                     }},
                 )
             } else {
-                (None, quote!(__context))
+                (None, quote!(__guarden_context))
             };
 
             let krate = &self.krate;
@@ -61,7 +66,7 @@ impl Input {
                 let pattern = {
                     let vars = self.captures.iter().map(Capture::var);
                     if self.struct_token.is_some() {
-                        quote!(__gCtx { #(#vars),* })
+                        quote!(__GuardenContext { #(#vars),* })
                     } else {
                         quote!((#(#vars),*))
                     }
@@ -82,8 +87,8 @@ impl Input {
             // the statement, and a future that awaits the guard there might not be `Send`.
             quote! {
                 match (#init (#(#inits),*),) {
-                    __values => {
-                        let (#spawner __context,) = __values;
+                    __guarden_values => {
+                        let (#spawner __guarden_context,) = __guarden_values;
                         #definition
                         #krate::guard::ContextGuard::#constructor(#context, #spawner #closure)
                     }
@@ -111,10 +116,10 @@ impl Input {
                 .unzip();
             // The struct has no name here, so take the fields one by one from a single borrow.
             quote! {
-                let __context = &#export_mut *#name;
+                let __guarden_context = &#export_mut *#name;
                 #(
                     #[allow(unused_variables, clippy::toplevel_ref_arg)]
-                    let #patterns = __context.#fields;
+                    let #patterns = __guarden_context.#fields;
                 )*
             }
         } else {

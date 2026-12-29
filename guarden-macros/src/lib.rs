@@ -3,6 +3,10 @@
 //! This crate exposes the internal `guarded` proc macro that powers the public
 //! macros of `guarden`.
 
+// A variable that stands for types is written like a type parameter, with a capital letter:
+// `#(#fields: #Types),*`.
+#![allow(non_snake_case)]
+
 use proc_macro::TokenStream;
 
 mod guarden;
