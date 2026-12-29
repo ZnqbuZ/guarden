@@ -30,6 +30,7 @@
 //! their types start with `Local`, as in [`LocalBoxSyncGuard`].
 
 mod block;
+mod erased;
 
 use crate::guard::ContextGuard;
 use crate::guard::action::{Action, Detach, Spawn};
@@ -41,6 +42,7 @@ use alloc::boxed::Box;
 use block::{ArmedSpawn, FiredSpawn};
 use core::fmt::{self, Debug};
 use core::pin::Pin;
+use erased::{Erased, ErasedBox};
 
 impl<Context, A> ContextGuard<Context, A>
 where
@@ -145,12 +147,6 @@ pub trait BoxedAction<Context, Output> {
     fn fire(self: Box<Self>, context: Context) -> Output;
 }
 
-/// What boxed guards have in their box: an action that is handed a context that is still in its
-/// guard, like [`Action::consume`].
-trait Erased<Context, Output> {
-    fn consume(self: Box<Self>, context: Own<'_, Context>) -> Output;
-}
-
 /// A [`BoxedAction`], which is handed the context by value.
 #[repr(transparent)]
 struct Custom<A>(A);
@@ -164,13 +160,21 @@ impl<Context, Output, A: BoxedAction<Context, Output>> Erased<Context, Output> f
 }
 
 /// A boxed, type-erased action.
-pub struct BoxAction<'a, Context, Output>(SyncView<Box<dyn Erased<Context, Output> + Send + 'a>>);
+pub struct BoxAction<'a, Context, Output>(SyncView<ErasedBox<'a, Context, Output>>);
+
+// SAFETY: `erase` makes all of them, and only takes actions that are `Send`.
+unsafe impl<Context, Output> Send for BoxAction<'_, Context, Output> {}
 
 impl<'a, Context, Output> BoxAction<'a, Context, Output> {
     /// Boxes a closure or another [`BoxedAction`].
     #[inline]
     pub fn new(action: impl BoxedAction<Context, Output> + Send + 'a) -> Self {
-        Self(SyncView::new(memory::store(|| Custom(action))))
+        Self::erase(memory::store(|| Custom(action)))
+    }
+
+    #[inline]
+    fn erase(action: Box<impl Erased<Context, Output> + Send + 'a>) -> Self {
+        Self(SyncView::new(ErasedBox::new(action)))
     }
 }
 
@@ -327,7 +331,7 @@ where
 {
     #[inline]
     fn from(Spawn { spawner, action }: Spawn<Spawner, A>) -> Self {
-        Self(SyncView::new(ArmedSpawn::new(spawner, action)))
+        Self::erase(ArmedSpawn::new(spawner, action))
     }
 }
 
@@ -359,13 +363,18 @@ pub type BoxAsyncGuard<'a, Context = (), Output = ()> =
 // region Local
 
 /// Like [`BoxAction`], without having to be `Send`.
-pub struct LocalBoxAction<'a, Context, Output>(SyncView<Box<dyn Erased<Context, Output> + 'a>>);
+pub struct LocalBoxAction<'a, Context, Output>(SyncView<ErasedBox<'a, Context, Output>>);
 
 impl<'a, Context, Output> LocalBoxAction<'a, Context, Output> {
     /// Boxes a closure or another [`BoxedAction`].
     #[inline]
     pub fn new(action: impl BoxedAction<Context, Output> + 'a) -> Self {
-        Self(SyncView::new(memory::store(|| Custom(action))))
+        Self::erase(memory::store(|| Custom(action)))
+    }
+
+    #[inline]
+    fn erase(action: Box<impl Erased<Context, Output> + 'a>) -> Self {
+        Self(SyncView::new(ErasedBox::new(action)))
     }
 }
 
@@ -411,7 +420,7 @@ impl<'a, Context, Output> From<BoxAction<'a, Context, Output>>
 {
     #[inline]
     fn from(action: BoxAction<'a, Context, Output>) -> Self {
-        Self(SyncView::new(action.0.into_inner()))
+        Self(action.0)
     }
 }
 
@@ -459,7 +468,7 @@ where
 {
     #[inline]
     fn from(Spawn { spawner, action }: Spawn<Spawner, A>) -> Self {
-        Self(SyncView::new(ArmedSpawn::new(spawner, action)))
+        Self::erase(ArmedSpawn::new(spawner, action))
     }
 }
 
@@ -478,15 +487,11 @@ where
 }
 
 /// Adds another box, because the action now returns a task of another type.
-impl<'a, 't, Context, Output> From<BoxAction<'a, Context, BoxDetachableTask<'t, Output>>>
+impl<'a, Context: 'a, Output: 'a> From<BoxAction<'a, Context, BoxDetachableTask<'a, Output>>>
     for LocalBoxAction<'a, Context, LocalBoxDetachableTask<'a, Output>>
-where
-    't: 'a,
-    Context: 'a,
-    Output: 'a,
 {
     #[inline]
-    fn from(action: BoxAction<'a, Context, BoxDetachableTask<'t, Output>>) -> Self {
+    fn from(action: BoxAction<'a, Context, BoxDetachableTask<'a, Output>>) -> Self {
         Self::new(|context| action.fire(context).into())
     }
 }

@@ -6,7 +6,7 @@ use guarden::guard::ContextGuard;
 use guarden::guard::action::{Action, Detach};
 use guarden::guard::boxed::{
     BoxAction, BoxAsyncGuard, BoxDetachableTask, BoxGuard, BoxSyncGuard, BoxedAction,
-    LocalBoxAsyncGuard, LocalBoxGuard, LocalBoxSyncGuard,
+    LocalBoxAsyncGuard, LocalBoxDetachableTask, LocalBoxGuard, LocalBoxSyncGuard,
 };
 use guarden::task::{BoxTask, DetachableTask, TaskSpawner};
 use std::cell::Cell;
@@ -421,6 +421,34 @@ fn boxed_guards_drop_everything_once() {
     assert_eq!(count(), 1);
 }
 
+/// Miri notices if a box stays behind, or if one is freed that has no memory.
+#[test]
+fn defusing_a_boxed_guard_frees_its_box() {
+    struct Panic;
+
+    impl Drop for Panic {
+        fn drop(&mut self) {
+            panic!("panic during drop");
+        }
+    }
+
+    // Without captures, the box of a sync guard has no memory.
+    guard!(move {}).boxed().defuse();
+    guard!(spawner(()) => async move {}).boxed().defuse();
+
+    let sync = || {
+        let value = (1, Panic);
+        guard!(move { drop(value) }).boxed()
+    };
+    assert!(catch_unwind(AssertUnwindSafe(|| sync().defuse())).is_err());
+
+    let task = || {
+        let value = (1, Panic);
+        guard!(spawner(()) => async move { drop(value) }).boxed()
+    };
+    assert!(catch_unwind(AssertUnwindSafe(|| task().defuse())).is_err());
+}
+
 #[test]
 fn boxed_guards_fit_in_with_local_ones() {
     // `Cell` makes the closures `!Send`, and they borrow it.
@@ -441,6 +469,62 @@ fn boxed_guards_fit_in_with_local_ones() {
         assert_eq!(poll_once(Pin::new(&mut guard.trigger())), Poll::Ready(()));
     }
     assert_eq!(sum.get(), 3);
+}
+
+#[test]
+fn boxed_guards_fit_where_shorter_lifetimes_are_expected() {
+    type Boxed<'a> = (BoxSyncGuard<'a>, BoxAsyncGuard<'a>, BoxDetachableTask<'a>);
+    type Local<'a> = (
+        LocalBoxSyncGuard<'a>,
+        LocalBoxAsyncGuard<'a>,
+        LocalBoxDetachableTask<'a>,
+    );
+    fn shorten<'a>(boxed: Boxed<'static>, local: Local<'static>) -> (Boxed<'a>, Local<'a>) {
+        (boxed, local)
+    }
+
+    let sync = || guard!(move {});
+    let task = || guard!(spawner(()) => async move {});
+    drop(shorten(
+        (sync().boxed(), task().boxed(), task().boxed().trigger()),
+        (
+            sync().boxed_local(),
+            task().boxed_local(),
+            task().boxed_local().trigger(),
+        ),
+    ));
+}
+
+#[test]
+fn results_of_boxed_guards_may_have_shorter_lifetimes() {
+    // A function for strings of any lifetime has another type than one for this lifetime only.
+    type Results<'a> = (
+        BoxSyncGuard<'a, (), &'a str>,
+        BoxSyncGuard<'a, (), fn(&'a str) -> usize>,
+    );
+    fn shorten<'a>(
+        text: BoxSyncGuard<'static, (), &'static str>,
+        len: BoxSyncGuard<'static, (), fn(&str) -> usize>,
+    ) -> Results<'a> {
+        (text, len)
+    }
+
+    let (text, len) = shorten(
+        guard!(sync { "text" }).boxed(),
+        guard!(sync { str::len as fn(&str) -> usize }).boxed(),
+    );
+    assert_eq!(len.trigger()(text.trigger()), 4);
+}
+
+#[test]
+fn captures_and_results_may_borrow_even_if_the_body_does_not() {
+    let name = String::from("name");
+    let boxed: BoxSyncGuard<'static, &str, &str> = guard!([name = &*name] sync { name }).boxed();
+    assert_eq!(boxed.trigger(), "name");
+
+    let local: LocalBoxSyncGuard<'static, &str, &str> =
+        guard!([name = &*name] sync { name }).boxed_local();
+    assert_eq!(local.trigger(), "name");
 }
 
 #[test]
