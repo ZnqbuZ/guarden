@@ -8,19 +8,20 @@ use crate::task::pinned::Pinned;
 use crate::task::{BoxTask, DetachableTask, TaskSpawner};
 use core::fmt::{self, Debug};
 
-/// The modes of a guard, as tokens that tell the two ways to infer its action apart.
+/// The first parameter of [`Infer`], which says whether a closure makes a sync or an async guard.
+///
+/// Without it, all closures would have two implementations of the same trait, and rustc would not
+/// accept that. With it, they are different traits, and rustc finds out which one a closure meets.
 #[doc(hidden)]
 pub mod mode {
-    /// A type-level token indicating synchronous execution mode.
-    #[derive(Debug, Default, Clone, Copy)]
+    /// The closure returns `()`.
     pub struct Sync;
 
-    /// A type-level token indicating asynchronous execution mode.
-    #[derive(Debug, Default, Clone, Copy)]
+    /// The closure returns something to `.await`.
     pub struct Async;
 }
 
-/// Defines the execution logic for a guard.
+/// What a guard does with its context when it is triggered or dropped.
 pub trait Action<Context> {
     /// The return type produced when the action is executed.
     type Output;
@@ -39,7 +40,8 @@ pub trait Action<Context> {
     }
 }
 
-// General sync: any closure FnOnce(Context) -> R
+/// Every closure that takes the context is an action. The guard is sync, whatever the closure
+/// returns. For an async one, put the closure into [`Spawn`] or [`Detach`].
 impl<Context, F, Output> Action<Context> for F
 where
     F: FnOnce(Context) -> Output,
@@ -224,7 +226,12 @@ where
     }
 }
 
-/// Helper trait to infer the correct guard wrapper based on closure return type.
+/// Finds the action for a closure by what the closure returns, for
+/// [`ContextGuard::new`](crate::guard::ContextGuard::new).
+///
+/// If it returns `()`, the action is the closure itself. If it returns something to `.await`, the
+/// action is a [`Spawn`] with the default spawner. Nobody has to name the `Mode`: rustc takes the
+/// one whose implementation fits.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "cannot infer whether this guard is sync or async",
@@ -238,12 +245,13 @@ where
         note = "without the feature `tokio`, an async guard needs a spawner: use the option `spawner(...)` or `ContextGuard::with_spawner`"
     )
 )]
-pub trait Infer<M, Context> {
+pub trait Infer<Mode, Context> {
+    /// The action that the guard gets.
     type Action: Action<Context>;
+    /// Turns the closure into the action.
     fn infer(self) -> Self::Action;
 }
 
-// Inferred sync: no wrapper, closure returns ()
 impl<Context, F> Infer<mode::Sync, Context> for F
 where
     F: FnOnce(Context),
@@ -256,7 +264,6 @@ where
     }
 }
 
-// Inferred async: wraps in Spawn with DefaultSpawner, closure returns something to await
 #[cfg(feature = "tokio")]
 impl<Context, F, Task: IntoFuture> Infer<mode::Async, Context> for F
 where
@@ -278,14 +285,14 @@ mod private {
     /// ```compile_fail,E0277
     /// guarden::guard!(async {});
     /// ```
-    pub trait Sealed {}
+    pub trait Never {}
 }
 
 // Without a default spawner, no guard is inferred to be async, so this impl never applies. But if
 // the sync one were alone, rustc would choose it for a body that always diverges, and the same
 // code would stop compiling as soon as another crate enables `tokio`.
 #[cfg(not(feature = "tokio"))]
-impl<Context, F, Task: private::Sealed> Infer<mode::Async, Context> for F
+impl<Context, F, Task: private::Never> Infer<mode::Async, Context> for F
 where
     F: FnOnce(Context) -> Task,
 {

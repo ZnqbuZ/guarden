@@ -43,10 +43,10 @@ impl<Context, A: Action<Context>> ContextGuard<Context, A> {
     /// `F: FnOnce(Context) -> _Output` trait bound are intentionally included.
     /// They act as a hint to help the compiler infer closure types.
     #[inline]
-    pub fn new<M, F, _Output>(context: Context, f: F) -> Self
+    pub fn new<Mode, F, _Output>(context: Context, f: F) -> Self
     where
         F: FnOnce(Context) -> _Output,
-        F: Infer<M, Context, Action = A>,
+        F: Infer<Mode, Context, Action = A>,
     {
         Self::assemble(context, f.infer())
     }
@@ -54,8 +54,9 @@ impl<Context, A: Action<Context>> ContextGuard<Context, A> {
     /// Creates a guard from a context and any [`Action`].
     ///
     /// This is the most direct constructor, which the other ones build on. Use it for your
-    /// own [`Action`] types, with [`Spawn::new`] or [`Detach::new`](action::Detach::new) if they are async, or to put the parts from
-    /// [`disassemble`](Self::disassemble) back together.
+    /// own [`Action`] types, with [`Spawn::new`] or [`Detach::new`](action::Detach::new) if
+    /// they are async, or to put the parts from [`disassemble`](Self::disassemble) back
+    /// together.
     #[inline]
     pub fn assemble(context: Context, action: A) -> Self {
         Self {
@@ -192,7 +193,7 @@ impl<Context, A: Action<Context>> Drop for ContextGuard<Context, A> {
     ///         }
     ///     }
     ///     let _trigger_unwind = PanicOnDrop;
-    ///     
+    ///
     ///     // 2. Guard panics during unwind -> process abort
     ///     let _g = guarden::guard!(sync { panic!("guard panic"); });
     ///     return;
