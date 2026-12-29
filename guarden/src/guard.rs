@@ -72,6 +72,7 @@ impl<Context, A: Action<Context>> ContextGuard<Context, A> {
     #[inline]
     pub fn disassemble(self) -> (Context, A) {
         let mut this = ManuallyDrop::new(self);
+        // SAFETY: nobody uses the guard after this.
         unsafe {
             (
                 ManuallyDrop::take(&mut this.context),
