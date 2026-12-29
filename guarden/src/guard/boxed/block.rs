@@ -10,7 +10,7 @@ use super::BoxedTask;
 use crate::guard::ContextGuard;
 use crate::guard::action::Action;
 use crate::memory::{self, Own};
-use crate::task::pinned::{Even, Pinned};
+use crate::task::pinned::{Even, Pinned, Shared};
 use crate::task::{BoxTask, TaskSpawner};
 use alloc::boxed::Box;
 use core::marker::PhantomData;
@@ -167,6 +167,7 @@ where
     Spawner: TaskSpawner<BoxTask<Task>>,
 {
     fn spawn(self: Pin<Box<Self>>) {
+        const { assert!(Self::OFFSET >= offset_of!(Shared<Task>, task)) }
         // SAFETY: the task stays pinned where it is, and now owns the block. The spawner has left
         // room in front of it.
         unsafe {

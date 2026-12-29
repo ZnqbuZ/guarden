@@ -49,9 +49,9 @@ pub(crate) struct Even<Task>(pub Task);
 
 /// A task that is not alone in its memory, with the function that frees all of it.
 #[repr(C)]
-struct Shared<Task> {
+pub(crate) struct Shared<Task> {
     free: unsafe fn(*mut Even<Task>),
-    task: Even<Task>,
+    pub task: Even<Task>,
 }
 
 impl<Task> Pinned<Task> {
