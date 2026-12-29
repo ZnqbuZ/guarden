@@ -118,15 +118,28 @@ where
     }
 }
 
-/// Object-safe interface for a type-erased guard action.
+/// An action that is handed the box it is in when it runs, and not only itself like an [`Action`].
 ///
-/// For synchronous guards, the boxed value holds the closure.
-/// For asynchronous guards, the boxed value transitions in place from holding the closure
-/// to holding the produced future when fired, and the spawner is handed that future in the same
-/// memory. This is what keeps [`ContextGuard::boxed`] on the async path down to a single heap
-/// allocation.
+/// All closures implement this trait. Implement it for a type of your own to use that in a boxed
+/// guard, with [`BoxAction::new`]. The action can use the memory of its box again, for example for
+/// what it returns:
 ///
-/// `fire` receives the box, so a type of your own can use it again in the same way.
+/// ```rust
+/// use guarden::guard::ContextGuard;
+/// use guarden::guard::boxed::{BoxAction, BoxedAction};
+///
+/// struct Tally(u32);
+///
+/// impl BoxedAction<u32, Box<Tally>> for Tally {
+///     fn fire(mut self: Box<Self>, n: u32) -> Box<Tally> {
+///         self.0 += n;
+///         self
+///     }
+/// }
+///
+/// let guard = ContextGuard::assemble(2, BoxAction::new(Tally(40)));
+/// assert_eq!(guard.trigger().0, 42);
+/// ```
 pub trait BoxedAction<Context, Output> {
     /// Executes the action using the provided context, like [`Action::fire`].
     fn fire(self: Box<Self>, context: Context) -> Output;
