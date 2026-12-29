@@ -1,7 +1,9 @@
 //! Counts how often guards copy what they own, because they should be as cheap as code that is
 //! written by hand.
 //!
-//! Only optimized code is, so this needs `cargo test --release --test copies`.
+//! Only optimized code is, so this needs `cargo test --release --test copies`. It also needs a
+//! current compiler, because an older one may copy more. Rust 1.88, for example, moves a future once
+//! more if a boxed guard has captured it.
 
 use guarden::guard;
 use guarden::guard::ContextGuard;
