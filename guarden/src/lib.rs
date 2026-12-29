@@ -146,7 +146,7 @@ pub mod task;
 /// * `{ ... }` or `expr` (**Required**): The body of the guard to be executed when triggered. The guard is async if the body evaluates to a `Future`, like an `async` block does, or to anything else that implements `IntoFuture`.
 ///   * `sync { ... }` or `sync move { ... }`: Forces the guard to be evaluated synchronously, whatever the block evaluates to. Needed to return a value from `trigger()`, or if the block [never returns](guarded!#bodies-that-never-return).
 ///
-/// #### Named binding + mut arg visible outside + explicit drop
+/// #### Change a capture, and run the guard early
 /// ```rust
 /// # use guarden::guarded;
 /// # use std::sync::atomic::{AtomicUsize, Ordering};
@@ -167,7 +167,7 @@ pub mod task;
 /// assert_eq!(sink.load(Ordering::SeqCst), 17);
 /// ```
 ///
-/// #### Unnamed statement + expression body + implicit drop at scope end
+/// #### Run an expression at the end of the scope
 /// ```rust
 /// # use guarden::guarded;
 /// # use std::sync::atomic::{AtomicUsize, Ordering};
@@ -199,7 +199,7 @@ pub mod task;
 /// assert!(dropped.is_err());
 /// ```
 ///
-/// #### Capture by reference + continued use outside
+/// #### Go on using a variable that the guard borrows
 /// ```rust
 /// # use guarden::guarded;
 /// let mut log = vec!["start"];
@@ -212,7 +212,7 @@ pub mod task;
 /// assert_eq!(log, ["start", "work", "cleanup"]);
 /// ```
 ///
-/// #### Async inference + detaches and executes on drop
+/// #### Let the body return a future
 /// ```rust
 /// # #[cfg(feature = "tokio")]
 /// # {
@@ -225,7 +225,7 @@ pub mod task;
 ///         let tx = tx.take();
 ///         async move {
 ///             if let Some(tx) = tx {
-///                 let _ = tx.send(9usize);
+///                 tx.send(9usize).ok();
 ///             }
 ///         }
 ///     });
@@ -239,7 +239,7 @@ pub mod task;
 /// # }
 /// ```
 ///
-/// #### Init captures stay private and do not shadow outer locals
+/// #### Keep the variables outside from being shadowed
 /// ```rust
 /// # use guarden::guarded;
 /// # use std::sync::atomic::{AtomicUsize, Ordering};
@@ -261,33 +261,7 @@ pub mod task;
 /// assert_eq!(sink.load(Ordering::SeqCst), 13);
 /// ```
 ///
-/// #### Async inference + init captures
-/// ```rust
-/// # #[cfg(feature = "tokio")]
-/// # {
-/// # tokio_test::block_on(async {
-/// # use guarden::guarded;
-/// let (tx, rx) = tokio::sync::oneshot::channel();
-/// {
-///     guarded!([mut tx = Some(tx), value = 13usize] {
-///         let tx = tx.take();
-///         async move {
-///             if let Some(tx) = tx {
-///                 let _ = tx.send(value);
-///             }
-///         }
-///     });
-/// }
-/// let detached = tokio::time::timeout(std::time::Duration::from_secs(1), rx)
-///     .await
-///     .expect("detached init-capture task should complete")
-///     .expect("detached init-capture task should send value");
-/// assert_eq!(detached, 13);
-/// # })
-/// # }
-/// ```
-///
-/// #### Custom spawner + captures that are not `Send`
+/// #### Capture something that is not `Send`
 /// ```rust
 /// # #[cfg(feature = "tokio")]
 /// # {
@@ -307,7 +281,7 @@ pub mod task;
 /// # }
 /// ```
 ///
-/// #### Export all captured variables
+/// #### Access all captures by their names
 /// ```rust
 /// # use guarden::guarded;
 /// # use std::sync::atomic::{AtomicUsize, Ordering};
@@ -332,7 +306,7 @@ pub mod task;
 /// assert_eq!(sink.load(Ordering::SeqCst), 14); // 10 + 4
 /// ```
 ///
-/// #### Captures as the fields of a mutable guard
+/// #### Access the captures as fields of the guard
 /// ```rust
 /// # use guarden::guarded;
 /// # use std::sync::atomic::{AtomicUsize, Ordering};
@@ -427,20 +401,20 @@ macro_rules! guarded {
 /// `export(...)`, because the guard is a value. You can bind it with `let` and access its captures
 /// through it.
 ///
-/// #### Block body + trailing comma inits + trigger()
+/// #### Run a guard early
 /// ```rust
 /// # use guarden::guard;
 /// # use std::sync::atomic::{AtomicUsize, Ordering};
 /// # use std::sync::Arc;
 /// let sink = Arc::new(AtomicUsize::new(0));
-/// let guard = guard!([v = 1usize, sink = sink.clone(),] {
+/// let guard = guard!([v = 1usize, sink = sink.clone()] {
 ///     sink.store(v, Ordering::SeqCst);
 /// });
 /// guard.trigger();
 /// assert_eq!(sink.load(Ordering::SeqCst), 1);
 /// ```
 ///
-/// #### Expression body (no braces)
+/// #### Use an expression as the body
 /// ```rust
 /// # use guarden::guard;
 /// # use std::sync::atomic::{AtomicUsize, Ordering};
@@ -451,23 +425,14 @@ macro_rules! guarded {
 /// assert_eq!(sink.load(Ordering::SeqCst), 2);
 /// ```
 ///
-/// #### Explicit sync + loop
+/// #### Return a value
 /// ```rust
 /// # use guarden::guard;
-/// # use std::sync::atomic::{AtomicUsize, Ordering};
-/// # use std::sync::Arc;
-/// let sink = Arc::new(AtomicUsize::new(0));
-/// let guard = guard!([sink = sink.clone()] sync {
-///     loop {
-///         sink.store(3, Ordering::SeqCst);
-///         break;
-///     }
-/// });
-/// guard.trigger();
-/// assert_eq!(sink.load(Ordering::SeqCst), 3);
+/// let guard = guard!([items = vec![1, 2]] sync { items.len() });
+/// assert_eq!(guard.trigger(), 2);
 /// ```
 ///
-/// #### Move capture + defuse() prevents execution
+/// #### Cancel a guard, and take its captures back
 /// ```rust
 /// # use guarden::guard;
 /// # use std::sync::atomic::{AtomicUsize, Ordering};
@@ -486,7 +451,7 @@ macro_rules! guarded {
 /// assert_eq!(sink.load(Ordering::SeqCst), 0);
 /// ```
 ///
-/// #### Async block inference + trigger() returns task
+/// #### Await an async guard
 /// ```rust
 /// # #[cfg(feature = "tokio")]
 /// # {
@@ -504,20 +469,7 @@ macro_rules! guarded {
 /// # }
 /// ```
 ///
-/// #### Init capture (immutable) + trigger()
-/// ```rust
-/// # use guarden::guard;
-/// # use std::sync::atomic::{AtomicUsize, Ordering};
-/// # use std::sync::Arc;
-/// let sink = Arc::new(AtomicUsize::new(0));
-/// let guard = guard!([value = 10usize, sink = sink.clone()] {
-///     sink.store(value, Ordering::SeqCst);
-/// });
-/// guard.trigger();
-/// assert_eq!(sink.load(Ordering::SeqCst), 10);
-/// ```
-///
-/// #### Init capture (mutable) + trigger()
+/// #### Change a capture in the body
 /// ```rust
 /// # use guarden::guard;
 /// # use std::sync::atomic::{AtomicUsize, Ordering};
@@ -531,7 +483,7 @@ macro_rules! guarded {
 /// assert_eq!(sink.load(Ordering::SeqCst), 2);
 /// ```
 ///
-/// #### Captures as the fields of the guard
+/// #### Access the captures as fields
 /// ```rust
 /// # use guarden::guard;
 /// # use std::sync::atomic::{AtomicUsize, Ordering};

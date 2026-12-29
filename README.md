@@ -201,7 +201,7 @@ async fn main() {
     let operation = guard!([release_rx, done_tx] async move {
         // Stand in for an async operation that is not ready yet.
         release_rx.await.expect("operation released");
-        let _ = done_tx.send("finished");
+        done_tx.send("finished").ok();
     });
 
     let result = timeout(Duration::from_millis(10), operation.trigger()).await;
