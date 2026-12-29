@@ -17,7 +17,7 @@ tokio = ["dep:tokio"]
 [dependencies]
 guarden-macros = { workspace = true }
 futures-core = { version = "0.3", default-features = false }
-tokio = { version = "1.52", features = ["rt"], optional = true }
+tokio = { version = "1", features = ["rt"], optional = true }
 
 [dev-dependencies]
 tokio = { version = "1.52", features = ["full", "test-util"] }
