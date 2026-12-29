@@ -55,20 +55,23 @@ where
 }
 
 /// Holds an action, which can only be taken out by value.
-pub(super) struct Exclusive<T>(T);
+///
+/// Once Rust 1.101 is the oldest version we support, `core::sync::SyncView` can take the place of
+/// this type. It has the same names.
+pub(super) struct SyncView<T>(T);
 
-// SAFETY: `&Exclusive<T>` gives no access to the `T`, so sharing it between threads never shares
+// SAFETY: `&SyncView<T>` gives no access to the `T`, so sharing it between threads never shares
 // what is inside.
-unsafe impl<T> Sync for Exclusive<T> {}
+unsafe impl<T> Sync for SyncView<T> {}
 
-impl<T> Exclusive<T> {
+impl<T> SyncView<T> {
     #[inline]
     pub fn new(value: T) -> Self {
         Self(value)
     }
 
     #[inline]
-    pub fn take(self) -> T {
+    pub fn into_inner(self) -> T {
         self.0
     }
 }

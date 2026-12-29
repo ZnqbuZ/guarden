@@ -5,7 +5,7 @@ pub mod boxed;
 
 use crate::memory::Own;
 use crate::task::{BoxTask, TaskSpawner};
-use action::{Action, Exclusive, Infer, Spawn};
+use action::{Action, Infer, Spawn, SyncView};
 use core::fmt::{self, Debug};
 use core::mem::ManuallyDrop;
 use core::ops::{Deref, DerefMut};
@@ -25,7 +25,7 @@ use core::ops::{Deref, DerefMut};
 #[must_use = "if you don't bind a guard to a variable, its action executes immediately (e.g., `let _g = guard!(...);`)"]
 pub struct ContextGuard<Context, A: Action<Context>> {
     context: ManuallyDrop<Context>,
-    action: ManuallyDrop<Exclusive<A>>,
+    action: ManuallyDrop<SyncView<A>>,
 }
 
 impl<Context, A: Action<Context>> ContextGuard<Context, A> {
@@ -61,7 +61,7 @@ impl<Context, A: Action<Context>> ContextGuard<Context, A> {
     pub fn assemble(context: Context, action: A) -> Self {
         Self {
             context: ManuallyDrop::new(context),
-            action: ManuallyDrop::new(Exclusive::new(action)),
+            action: ManuallyDrop::new(SyncView::new(action)),
         }
     }
 
@@ -76,7 +76,7 @@ impl<Context, A: Action<Context>> ContextGuard<Context, A> {
         unsafe {
             (
                 ManuallyDrop::take(&mut this.context),
-                ManuallyDrop::take(&mut this.action).take(),
+                ManuallyDrop::take(&mut this.action).into_inner(),
             )
         }
     }
@@ -112,7 +112,7 @@ impl<Context, A: Action<Context>> ContextGuard<Context, A> {
         // SAFETY: the caller hands over both.
         unsafe {
             ManuallyDrop::take(&mut self.action)
-                .take()
+                .into_inner()
                 .consume(Own::new(&mut self.context))
         }
     }

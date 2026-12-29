@@ -32,7 +32,7 @@
 mod block;
 
 use crate::guard::ContextGuard;
-use crate::guard::action::{Action, Detach, Exclusive, Spawn};
+use crate::guard::action::{Action, Detach, Spawn, SyncView};
 use crate::memory::{self, Own};
 use crate::task::pinned::Pinned;
 use crate::task::{BoxTask, DetachableTask, TaskSpawner};
@@ -163,13 +163,13 @@ impl<Context, Output, A: BoxedAction<Context, Output>> Erased<Context, Output> f
 }
 
 /// A boxed, type-erased action.
-pub struct BoxAction<'a, Context, Output>(Exclusive<Box<dyn Erased<Context, Output> + Send + 'a>>);
+pub struct BoxAction<'a, Context, Output>(SyncView<Box<dyn Erased<Context, Output> + Send + 'a>>);
 
 impl<'a, Context, Output> BoxAction<'a, Context, Output> {
     /// Boxes a closure or another [`BoxedAction`].
     #[inline]
     pub fn new(action: impl BoxedAction<Context, Output> + Send + 'a) -> Self {
-        Self(Exclusive::new(memory::store(|| Custom(action))))
+        Self(SyncView::new(memory::store(|| Custom(action))))
     }
 }
 
@@ -189,7 +189,7 @@ impl<Context, Output> Action<Context> for BoxAction<'_, Context, Output> {
 
     #[inline]
     fn consume(self, context: Own<'_, Context>) -> Self::Output {
-        self.0.take().consume(context)
+        self.0.into_inner().consume(context)
     }
 }
 
@@ -324,7 +324,7 @@ where
 {
     #[inline]
     fn from(Spawn { spawner, action }: Spawn<Spawner, A>) -> Self {
-        Self(Exclusive::new(ArmedSpawn::new(spawner, action)))
+        Self(SyncView::new(ArmedSpawn::new(spawner, action)))
     }
 }
 
@@ -356,13 +356,13 @@ pub type BoxAsyncGuard<'a, Context = (), Output = ()> =
 // region Local
 
 /// Like [`BoxAction`], without having to be `Send`.
-pub struct LocalBoxAction<'a, Context, Output>(Exclusive<Box<dyn Erased<Context, Output> + 'a>>);
+pub struct LocalBoxAction<'a, Context, Output>(SyncView<Box<dyn Erased<Context, Output> + 'a>>);
 
 impl<'a, Context, Output> LocalBoxAction<'a, Context, Output> {
     /// Boxes a closure or another [`BoxedAction`].
     #[inline]
     pub fn new(action: impl BoxedAction<Context, Output> + 'a) -> Self {
-        Self(Exclusive::new(memory::store(|| Custom(action))))
+        Self(SyncView::new(memory::store(|| Custom(action))))
     }
 }
 
@@ -382,7 +382,7 @@ impl<Context, Output> Action<Context> for LocalBoxAction<'_, Context, Output> {
 
     #[inline]
     fn consume(self, context: Own<'_, Context>) -> Self::Output {
-        self.0.take().consume(context)
+        self.0.into_inner().consume(context)
     }
 }
 
@@ -408,7 +408,7 @@ impl<'a, Context, Output> From<BoxAction<'a, Context, Output>>
 {
     #[inline]
     fn from(action: BoxAction<'a, Context, Output>) -> Self {
-        Self(Exclusive::new(action.0.take()))
+        Self(SyncView::new(action.0.into_inner()))
     }
 }
 
@@ -448,7 +448,7 @@ where
 {
     #[inline]
     fn from(Spawn { spawner, action }: Spawn<Spawner, A>) -> Self {
-        Self(Exclusive::new(ArmedSpawn::new(spawner, action)))
+        Self(SyncView::new(ArmedSpawn::new(spawner, action)))
     }
 }
 
