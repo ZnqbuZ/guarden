@@ -1,4 +1,7 @@
-//! Values that stay where they are, and the memory of boxes.
+//! Tools that keep large values from being copied more often than necessary.
+//!
+//! [`Own`] hands on a value without moving it. The functions put values into memory on the heap, and
+//! free such memory.
 
 use alloc::alloc::dealloc;
 use alloc::boxed::Box;

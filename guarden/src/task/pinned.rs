@@ -1,11 +1,14 @@
-//! The pointer in disguise that [`BoxTask`] is.
+//! What is in a [`BoxTask`], the box that spawners are handed.
 //!
-//! A `Box<Task>` frees exactly the memory of a `Task`. So a task that lies in a larger piece of
-//! memory, next to the spawner of a boxed guard, could only be handed over in another box, or as
-//! some type of ours. But only a `Box` turns into a trait object by itself.
+//! Spawners need a `Box`, because no type of ours turns into a trait object such as
+//! `Pin<Box<dyn Future>>` by itself. But a `Box<Task>` frees exactly the memory of a `Task`, and the
+//! task of a boxed guard is part of a larger piece of memory. To hand it over as a `Box<Task>`, we
+//! would have to allocate another box and move the task there.
 //!
-//! So this is a `Box` of something that has no size. Such a box never frees anything, and may have
-//! any address, which we choose to be the one of the task. From there, [`Pinned`] does the rest.
+//! So a [`BoxTask`] is a box of a [`Pinned`], which has no size. A box of something without a size
+//! has no memory that it could free, and it may have any address but null. We give it the address
+//! of the task. This is how [`Pinned`] finds the task: it looks at its own address. When it is
+//! dropped, it drops the task and frees the memory around it in the right way.
 
 use super::BoxTask;
 use crate::guard::ContextGuard;
@@ -62,7 +65,7 @@ impl<Task> Pinned<Task> {
     pub(crate) fn make(task: impl FnOnce() -> Task) -> BoxTask<Task> {
         let task = Box::into_raw(memory::store(|| Even(task())));
         // SAFETY: the box is ours, and even.
-        unsafe { Place::disguise(task.cast()) }
+        unsafe { Place::at(task.cast()) }
     }
 
     /// Hands over the memory around a task. Later, `free` is called with the same pointer to free all
@@ -80,7 +83,7 @@ impl<Task> Pinned<Task> {
         // SAFETY: the caller hands over the memory. The task is even.
         unsafe {
             (&raw mut (*Self::around(task)).free).write(free);
-            Place::disguise(task.cast::<u8>().wrapping_add(SHARED))
+            Place::at(task.cast::<u8>().wrapping_add(SHARED))
         }
     }
 
@@ -179,7 +182,8 @@ impl<Task: Future> Future for Pinned<Task> {
     }
 }
 
-/// Remembers a pointer by being at its address.
+/// The pointer from a [`Pinned`] to its task, which needs no memory: the address of the [`Place`] is
+/// the address of the task.
 #[cfg(any(not(miri), test))]
 mod place {
     use super::*;
@@ -188,19 +192,20 @@ mod place {
     pub struct Place;
 
     impl Place {
-        /// Makes `place` a box.
+        /// Returns the box for the task at this address.
         ///
         /// # Safety
         ///
         /// `place` must point to a task that [`Pinned`] may own, plus [`SHARED`] if it is.
         #[inline]
-        pub unsafe fn disguise<Task>(place: *mut u8) -> BoxTask<Task> {
+        pub unsafe fn at<Task>(place: *mut u8) -> BoxTask<Task> {
             const { assert!(size_of::<Pinned<Task>>() == 0 && align_of::<Pinned<Task>>() == 1) }
             place.expose_provenance();
             // SAFETY: a value without a size may be at any address but null. It never moves.
             unsafe { Pin::new_unchecked(Box::from_raw(place.cast())) }
         }
 
+        /// Returns the address that the box was made for.
         #[inline]
         pub fn find(&self) -> *mut u8 {
             ptr::with_exposed_provenance_mut(ptr::from_ref(self).addr())
@@ -208,7 +213,8 @@ mod place {
     }
 }
 
-/// Remembers a pointer by storing it, in a box of its own.
+/// The same for Miri: here, a [`Place`] contains the pointer, so each [`BoxTask`] allocates memory for
+/// it.
 ///
 /// Miri cannot trace a pointer that comes from an address. It would warn everyone who tests code
 /// that uses this crate, or fail with `-Zmiri-strict-provenance`. Only the unit tests of this crate
@@ -222,7 +228,7 @@ mod place {
     pub struct Place(AtomicPtr<u8>);
 
     impl Place {
-        pub unsafe fn disguise<Task>(place: *mut u8) -> BoxTask<Task> {
+        pub unsafe fn at<Task>(place: *mut u8) -> BoxTask<Task> {
             Box::pin(Pinned {
                 place: Place(AtomicPtr::new(place)),
                 task: PhantomData,
