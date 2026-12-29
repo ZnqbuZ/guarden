@@ -16,7 +16,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::{Pin, pin};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use std::task::Poll;
+use std::task::{Context, Poll};
 
 use super::poll_once;
 
@@ -233,6 +233,106 @@ fn boxing_does_not_change_what_async_guards_do() {
     assert_eq!(observe(guard), steps);
     assert_eq!(observe(|log| guard(log).boxed()), steps);
     assert_eq!(observe(|log| guard(log).boxed_local()), steps);
+}
+
+#[test]
+fn boxing_does_not_change_what_is_dropped_first() {
+    /// Something that belongs to a guard.
+    struct Part(Log, &'static str);
+
+    impl Drop for Part {
+        fn drop(&mut self) {
+            self.0.add(format!("dropped {}", self.1));
+        }
+    }
+
+    /// Keeps its part until it is dropped itself, even if it has finished.
+    struct Work {
+        run: fn(),
+        _part: Part,
+    }
+
+    impl Future for Work {
+        type Output = ();
+
+        fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<()> {
+            (self.run)();
+            Poll::Ready(())
+        }
+    }
+
+    fn observe<A, S, T>(guard: impl Fn(Part, Part) -> ContextGuard<fn(), A>) -> Vec<String>
+    where
+        A: Action<fn(), Output = DetachableTask<S, T>>,
+        S: TaskSpawner<T>,
+        T: Future + Unpin,
+    {
+        let log = Log::default();
+        let new = |step: &str| {
+            log.add(step);
+            guard(Part(log.clone(), "spawner"), Part(log.clone(), "body"))
+        };
+
+        let mut task = new("finish").trigger();
+        assert!(poll_once(Pin::new(&mut task)).is_ready());
+        log.add("finished");
+        drop(task);
+
+        let mut guard = new("panic");
+        *guard = || panic!("panic in the task");
+        let mut task = guard.trigger();
+        let poll = || poll_once(Pin::new(&mut task));
+        assert!(catch_unwind(AssertUnwindSafe(poll)).is_err());
+        log.add("panicked");
+        drop(task);
+
+        drop(new("drop"));
+        drop(new("trigger and drop").trigger());
+        new("defuse").defuse();
+        log.take()
+    }
+
+    fn spawner<Task>(part: Part) -> impl FnOnce(Task) + Send {
+        move |_| drop(part)
+    }
+
+    let guard = |part, body| {
+        let action = move |run| Work { run, _part: body };
+        ContextGuard::with_spawner((|| {}) as fn(), spawner(part), action)
+    };
+    let steps = observe(guard);
+    assert_eq!(
+        steps,
+        [
+            "finish",
+            "dropped spawner",
+            "dropped body",
+            "finished",
+            "panic",
+            "dropped spawner",
+            "dropped body",
+            "panicked",
+            "drop",
+            "dropped spawner",
+            "dropped body",
+            "trigger and drop",
+            "dropped spawner",
+            "dropped body",
+            "defuse",
+            "dropped spawner",
+            "dropped body",
+        ]
+    );
+    assert_eq!(observe(|part, body| guard(part, body).boxed()), steps);
+    assert_eq!(observe(|part, body| guard(part, body).boxed_local()), steps);
+
+    let guard = |part, body| {
+        let action = move |run| Work { run, _part: body };
+        ContextGuard::assemble((|| {}) as fn(), Detach::new(spawner(part), action))
+    };
+    assert_eq!(observe(guard), steps);
+    assert_eq!(observe(|part, body| guard(part, body).boxed()), steps);
+    assert_eq!(observe(|part, body| guard(part, body).boxed_local()), steps);
 }
 
 #[test]

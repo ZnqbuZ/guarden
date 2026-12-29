@@ -33,8 +33,8 @@ pub type BoxTask<Task> = Pin<Box<Pinned<Task>>>;
 
 /// What a task needs until it has finished.
 struct DetachableTaskContext<Spawner, Task> {
-    task: Task,
     spawner: Spawner,
+    task: Task,
 }
 
 struct DetachableTaskGuard;
@@ -46,7 +46,7 @@ impl<Spawner: TaskSpawner<Task>, Task> Action<Option<DetachableTaskContext<Spawn
 
     #[inline]
     fn fire(self, context: Option<DetachableTaskContext<Spawner, Task>>) {
-        if let Some(DetachableTaskContext { task, spawner }) = context {
+        if let Some(DetachableTaskContext { spawner, task }) = context {
             spawner.accept(task);
         }
     }
@@ -122,7 +122,7 @@ impl<Spawner: TaskSpawner<Task>, Task> DetachableTask<Spawner, Task> {
     pub fn assemble(spawner: Spawner, task: Task) -> Self {
         DetachableTask {
             guard: ContextGuard::assemble(
-                Some(DetachableTaskContext { task, spawner }),
+                Some(DetachableTaskContext { spawner, task }),
                 DetachableTaskGuard,
             ),
         }
@@ -145,7 +145,7 @@ impl<Spawner: TaskSpawner<Task>, Task> DetachableTask<Spawner, Task> {
     pub fn reclaim(self) -> Option<Task> {
         self.guard
             .defuse()
-            .map(|DetachableTaskContext { task, spawner }| {
+            .map(|DetachableTaskContext { spawner, task }| {
                 // As `context.task`, the task would leak if this panics.
                 drop(spawner);
                 task
