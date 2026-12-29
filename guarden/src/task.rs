@@ -8,7 +8,8 @@ pub mod tokio;
 pub use spawner::TaskSpawner;
 
 use crate::guard::ContextGuard;
-use crate::guard::action::{Action, SyncView};
+use crate::guard::action::Action;
+use crate::sync::SyncView;
 use alloc::boxed::Box;
 use core::fmt::{self, Debug};
 use core::pin::Pin;

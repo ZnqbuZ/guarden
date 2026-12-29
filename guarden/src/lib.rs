@@ -73,6 +73,7 @@ extern crate std;
 
 pub mod guard;
 mod memory;
+mod sync;
 pub mod task;
 
 /// Creates a [`ContextGuard`](guard::ContextGuard) object, binding it to a variable within the local scope.

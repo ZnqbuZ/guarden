@@ -32,8 +32,9 @@
 mod block;
 
 use crate::guard::ContextGuard;
-use crate::guard::action::{Action, Detach, Spawn, SyncView};
+use crate::guard::action::{Action, Detach, Spawn};
 use crate::memory::{self, Own};
+use crate::sync::SyncView;
 use crate::task::pinned::Pinned;
 use crate::task::{BoxTask, DetachableTask, TaskSpawner};
 use alloc::boxed::Box;

@@ -4,8 +4,9 @@ pub mod action;
 pub mod boxed;
 
 use crate::memory::Own;
+use crate::sync::SyncView;
 use crate::task::{BoxTask, TaskSpawner};
-use action::{Action, Infer, Spawn, SyncView};
+use action::{Action, Infer, Spawn};
 use core::fmt::{self, Debug};
 use core::mem::ManuallyDrop;
 use core::ops::{Deref, DerefMut};
