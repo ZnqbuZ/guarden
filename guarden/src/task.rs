@@ -90,10 +90,6 @@ pub struct DetachableTask<Spawner: TaskSpawner<Task>, Task> {
     guard: ContextGuard<Option<DetachableTaskContext<Spawner, Task>>, DetachableTaskGuard>,
 }
 
-// The task is only polled if it is `Unpin`, and the spawner is only ever moved out by value.
-// Neither depends on this struct staying in place.
-impl<Spawner: TaskSpawner<Task>, Task> Unpin for DetachableTask<Spawner, Task> {}
-
 impl<Spawner: TaskSpawner<Task>, Task> Debug for DetachableTask<Spawner, Task> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DetachableTask").finish_non_exhaustive()
