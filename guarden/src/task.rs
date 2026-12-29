@@ -195,6 +195,7 @@ impl<Spawner: TaskSpawner<Task>, Task: Future + Unpin> FusedFuture
 #[cfg(all(test, feature = "tokio"))]
 mod tests {
     use super::DetachableTask;
+    use super::pinned::Pinned;
     use alloc::rc::Rc;
     use alloc::sync::Arc;
     use core::cell::Cell;
@@ -457,10 +458,15 @@ mod tests {
 
     #[tokio::test]
     async fn tasks_are_terminated_once_they_are_finished() {
-        let mut task = DetachableTask::from(async { 7 });
-        assert!(!task.is_terminated());
-        assert_eq!((&mut task).await, 7);
-        assert!(task.is_terminated());
+        async fn check(mut task: impl FusedFuture<Output = i32> + Unpin) {
+            assert!(!task.is_terminated());
+            assert_eq!((&mut task).await, 7);
+            assert!(task.is_terminated());
+        }
+
+        let task = || DetachableTask::from(async { 7 });
+        check(task()).await;
+        check(Pinned::pin(task())).await;
     }
 
     #[tokio::test]

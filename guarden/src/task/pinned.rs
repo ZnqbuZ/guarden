@@ -20,6 +20,7 @@ use core::mem::{ManuallyDrop, offset_of};
 use core::ops::Deref;
 use core::pin::Pin;
 use core::task::{Context, Poll};
+use futures_core::future::FusedFuture;
 use place::Place;
 
 /// A task on the heap, which a [`BoxTask`] points to.
@@ -179,6 +180,13 @@ impl<Task: Future> Future for Pinned<Task> {
     #[inline]
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         self.project().poll(cx)
+    }
+}
+
+impl<Task: FusedFuture> FusedFuture for Pinned<Task> {
+    #[inline]
+    fn is_terminated(&self) -> bool {
+        (**self).is_terminated()
     }
 }
 
