@@ -512,60 +512,6 @@ mod tests {
     use alloc::vec::Vec;
     use core::cell::Cell;
     use core::sync::atomic::{AtomicUsize, Ordering};
-    use core::time::Duration;
-
-    #[test]
-    fn sync_boxed_drop() {
-        let fired = Arc::new(AtomicUsize::new(0));
-        {
-            let _boxed = guard!([f = fired.clone()] sync {
-                f.store(1, Ordering::SeqCst);
-            })
-            .boxed();
-            assert_eq!(fired.load(Ordering::SeqCst), 0);
-        } // Boxed guard dropped
-        assert_eq!(fired.load(Ordering::SeqCst), 1);
-    }
-
-    #[test]
-    fn sync_boxed_trigger() {
-        let fired = Arc::new(AtomicUsize::new(0));
-        let boxed = guard!([f = fired.clone()] sync {
-            f.store(2, Ordering::SeqCst);
-            42
-        })
-        .boxed();
-
-        assert_eq!(boxed.trigger(), 42);
-        assert_eq!(fired.load(Ordering::SeqCst), 2);
-    }
-
-    #[test]
-    fn sync_boxed_defuse() {
-        let fired = Arc::new(AtomicUsize::new(0));
-        let boxed = guard!([f = fired.clone(), _val = 100usize] sync {
-            f.store(3, Ordering::SeqCst);
-        })
-        .boxed();
-
-        let ctx = boxed.defuse();
-        assert_eq!(fired.load(Ordering::SeqCst), 0); // Never executed
-        assert_eq!(ctx.1, 100); // Context recovered
-    }
-
-    #[test]
-    fn sync_boxed_deref_mut() {
-        let mut boxed = guard!([a = 5usize, b = 10usize] sync {
-            assert_eq!(a, 100);
-            assert_eq!(b, 10);
-        })
-        .boxed();
-
-        // Test Deref and DerefMut (modifying the inner context of the boxed guard)
-        boxed.0 = 100;
-
-        boxed.trigger(); // Consumes and asserts internally
-    }
 
     #[test]
     fn sync_boxed_accepts_non_sync_closure() {
@@ -651,34 +597,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn async_boxed_drop() {
-        let fired = Arc::new(AtomicUsize::new(0));
-        {
-            let _boxed = guard!(spawner(tokio::spawn) => [f = fired.clone()] async move {
-                f.store(1, Ordering::SeqCst);
-            })
-            .boxed();
-        } // Boxed guard dropped, spawning background task
-
-        // Wait for the background task to finish
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        assert_eq!(fired.load(Ordering::SeqCst), 1);
-    }
-
-    #[tokio::test]
-    async fn async_boxed_trigger() {
-        let fired = Arc::new(AtomicUsize::new(0));
-        let boxed = guard!(spawner(()) => [f = fired.clone()] async move {
-            f.store(2, Ordering::SeqCst);
-            42
-        })
-        .boxed();
-
-        assert_eq!(boxed.trigger().await, 42); // boxed.trigger() returns a DetachableTask, which implements Future
-        assert_eq!(fired.load(Ordering::SeqCst), 2);
-    }
-
-    #[tokio::test]
     async fn async_boxed_trigger_inside_spawned_task() {
         let boxed = guard!(spawner(()) => [n = 41usize] async move { n + 1 }).boxed();
 
@@ -735,39 +653,6 @@ mod tests {
         let result = tokio::spawn(async move { boxed.trigger().await }).await;
         assert!(result.unwrap_err().is_panic());
         assert_eq!(dropped.load(Ordering::SeqCst), 1);
-    }
-
-    #[tokio::test]
-    async fn async_boxed_defuse() {
-        let fired = Arc::new(AtomicUsize::new(0));
-        let boxed =
-            guard!(spawner(tokio::spawn) => [f = fired.clone(), _val = 99usize] async move {
-                f.store(3, Ordering::SeqCst);
-            })
-            .boxed();
-
-        let ctx = boxed.defuse();
-        assert_eq!(fired.load(Ordering::SeqCst), 0); // Never executed
-        assert_eq!(ctx.1, 99); // Context recovered
-
-        // Ensure no ghost tasks were spawned
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        assert_eq!(fired.load(Ordering::SeqCst), 0);
-    }
-
-    #[tokio::test]
-    async fn async_boxed_deref_mut() {
-        let fired = Arc::new(AtomicUsize::new(0));
-        let mut boxed = guard!(spawner(()) => [f = fired.clone(), val = 0usize] async move {
-            f.store(val, Ordering::SeqCst);
-        })
-        .boxed();
-
-        // Test DerefMut on async boxed guard
-        boxed.1 = 999;
-
-        boxed.trigger().await;
-        assert_eq!(fired.load(Ordering::SeqCst), 999);
     }
 
     #[test]

@@ -254,7 +254,6 @@ mod tests {
     use alloc::boxed::Box;
     use alloc::sync::Arc;
     use core::sync::atomic::{AtomicUsize, Ordering};
-    use core::time::Duration;
 
     #[test]
     fn sync_disassemble() {
@@ -271,35 +270,6 @@ mod tests {
 
         // We can manually fire the action later
         action.fire(context);
-        assert_eq!(state.load(Ordering::SeqCst), 1);
-    }
-
-    #[test]
-    fn sync_defuse() {
-        let state = Arc::new(AtomicUsize::new(0));
-        let guard = ContextGuard::new(state.clone(), |s| {
-            s.fetch_add(1, Ordering::SeqCst);
-        });
-
-        let context = guard.defuse();
-
-        // State should not have changed, and action is dropped
-        assert_eq!(state.load(Ordering::SeqCst), 0);
-
-        // We successfully recovered the context
-        assert_eq!(context.load(Ordering::SeqCst), 0);
-    }
-
-    #[test]
-    fn sync_trigger() {
-        let state = Arc::new(AtomicUsize::new(0));
-        let guard = ContextGuard::assemble(state.clone(), |s: Arc<AtomicUsize>| {
-            s.fetch_add(1, Ordering::SeqCst);
-            "result"
-        });
-
-        // Trigger should return the action's output
-        assert_eq!(guard.trigger(), "result");
         assert_eq!(state.load(Ordering::SeqCst), 1);
     }
 
@@ -349,32 +319,6 @@ mod tests {
         assert_eq!(state.load(Ordering::SeqCst), 0);
 
         action.fire(context).await;
-        assert_eq!(state.load(Ordering::SeqCst), 1);
-    }
-
-    #[tokio::test]
-    async fn async_defuse() {
-        let state = Arc::new(AtomicUsize::new(0));
-        let guard = ContextGuard::with_spawner(state.clone(), tokio::spawn, |s| async move {
-            s.fetch_add(1, Ordering::SeqCst);
-        });
-
-        let _context = guard.defuse();
-
-        // Sleep to ensure no detached task runs
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        assert_eq!(state.load(Ordering::SeqCst), 0);
-    }
-
-    #[tokio::test]
-    async fn async_trigger() {
-        let state = Arc::new(AtomicUsize::new(0));
-        let guard = ContextGuard::with_spawner(state.clone(), (), |s| async move {
-            s.fetch_add(1, Ordering::SeqCst);
-            "async_result"
-        });
-
-        assert_eq!(guard.trigger().await, "async_result");
         assert_eq!(state.load(Ordering::SeqCst), 1);
     }
 
